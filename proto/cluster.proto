@@ -40,4 +40,5 @@ message Task {
   uint32 iterations = 9;
   uint32 tile = 10;
   uint32 seed = 11;
+  bool visual = 12;
 }

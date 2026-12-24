@@ -19,6 +19,34 @@ func (s *Server) Interrupt(id string) bool {
 			idle++
 		}
 	}
+	for _, w := range s.nodes {
+		if w.State != Running {
+			continue
+		}
+		for _, a := range w.slots {
+			if !a.j.Visual || a.j.ID != id || a.p.First != 1 || a.p.Attempt != 1 || !a.p.Started {
+				continue
+			}
+			spare := false
+			for _, other := range s.nodes {
+				if other != w && (other.State == Idle || other.State == Running) {
+					spare = true
+				}
+			}
+			if !spare {
+				return false
+			}
+			for _, other := range w.slots {
+				if other.j != a.j {
+					return false
+				}
+			}
+			s.record(a.j, a.p, "injected_disconnect")
+			w.State = Suspect
+			close(w.interrupt)
+			return true
+		}
+	}
 	if idle == 0 {
 		return false
 	}

@@ -8,7 +8,8 @@ import (
 )
 
 type Request struct {
-	Fault bool
+	Visual bool
+	Fault  bool
 	workloads.Spec
 	Parts    uint64
 	Priority int

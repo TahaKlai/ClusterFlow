@@ -14,6 +14,11 @@ func (w *node) free() int {
 	if w.State == Offline || w.State == Suspect || len(w.inbox) >= cap(w.inbox)-8 {
 		return 0
 	}
+	for _, a := range w.slots {
+		if a.j.Demonstration {
+			return 0
+		}
+	}
 	return int(w.Capacity) - len(w.slots)
 }
 func (w *node) refresh() {

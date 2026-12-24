@@ -20,6 +20,7 @@ import (
 
 func routes(s *cluster.Server, db *cluster.Store, token string) http.Handler {
 	mux := http.NewServeMux()
+	studies(mux, db)
 	paired := dashboard(mux, s, os.Getenv("CF_PAIR"))
 	live(mux, s, db, token, paired)
 	mux.HandleFunc("GET /jobs", func(w http.ResponseWriter, r *http.Request) {
@@ -45,7 +46,7 @@ func routes(s *cluster.Server, db *cluster.Store, token string) http.Handler {
 			http.Error(w, "invalid parameters", 400)
 			return
 		}
-		j, err := s.Launch(cluster.Request{Spec: workloads.Spec{Kind: q.Get("kind"), N: n, Iterations: uint32(it), Seed: uint32(seed)}, Priority: priority, Parts: parts})
+		j, err := s.Launch(cluster.Request{Spec: workloads.Spec{Kind: q.Get("kind"), N: n, Iterations: uint32(it), Seed: uint32(seed)}, Visual: q.Get("visual") == "1", Priority: priority, Parts: parts})
 		if err != nil {
 			code := 400
 			if errors.Is(err, cluster.ErrBusy) {

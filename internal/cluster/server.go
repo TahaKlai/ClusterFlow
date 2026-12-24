@@ -92,6 +92,7 @@ type Report struct {
 	SumDecimal string
 }
 type Job struct {
+	Visual                      bool
 	fault                       bool
 	Kind                        string
 	Priority                    int
@@ -191,7 +192,10 @@ func (s *Server) enqueue(req Request, immediate, demonstration bool) (*Job, erro
 		return nil, ErrBusy
 	}
 	now := time.Now()
-	j := &Job{fault: req.Fault, Demonstration: demonstration, ID: rand.Text(), N: req.N, Kind: req.Kind, Priority: req.Priority, Iterations: req.Iterations, Seed: req.Seed, expected: req.Expected, State: Queued, Created: now, Deadline: now.Add(s.cfg.Timeout), done: make(chan struct{})}
+	if req.Visual && req.Kind != "mandelbrot" {
+		return nil, ErrInput
+	}
+	j := &Job{Visual: req.Visual, fault: req.Fault, Demonstration: demonstration, ID: rand.Text(), N: req.N, Kind: req.Kind, Priority: req.Priority, Iterations: req.Iterations, Seed: req.Seed, expected: req.Expected, State: Queued, Created: now, Deadline: now.Add(s.cfg.Timeout), done: make(chan struct{})}
 	for i := range count {
 		s.sequence++
 		j.Parts = append(j.Parts, Part{Task: s.sequence, First: i*n/count + 1, Last: (i + 1) * n / count, State: Queued})
@@ -414,7 +418,7 @@ func (s *Server) tick(now time.Time) {
 			p.Attempt++
 			p.Until = now.Add(s.cfg.Lease)
 			s.record(j, p, "assigned_round_robin")
-			w.inbox <- &pb.Task{Kind: j.Kind, Size: j.N, Seed: j.Seed, Iterations: j.Iterations, Demonstration: j.Demonstration || j.fault && p.Attempt == 1, Id: p.Task, First: p.First, Last: p.Last, Attempt: p.Attempt}
+			w.inbox <- &pb.Task{Visual: j.Visual, Kind: j.Kind, Size: j.N, Seed: j.Seed, Iterations: j.Iterations, Demonstration: j.Demonstration || j.fault && p.Attempt == 1, Id: p.Task, First: p.First, Last: p.Last, Attempt: p.Attempt}
 		}
 	}
 }

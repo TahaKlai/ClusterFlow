@@ -26,7 +26,7 @@ func (s *Server) register(h *pb.Registration) (*node, error) {
 	if len(s.nodes) >= 32 {
 		return nil, status.Error(codes.ResourceExhausted, "cluster full")
 	}
-	w := &node{Worker: Worker{Registered: time.Now(), ID: h.Id, PID: h.Pid, Capacity: h.Capacity, MaxCapacity: h.Capacity, Weight: max(1, h.Weight), State: Idle, LastSeen: time.Now()}, multi: h.Slots || h.Capacity > 1, slots: make(map[uint64]assignment), inbox: make(chan *pb.Task, 24), interrupt: make(chan struct{}), stop: make(chan struct{})}
+	w := &node{Worker: Worker{Tasks: []uint64{}, Registered: time.Now(), ID: h.Id, PID: h.Pid, Capacity: h.Capacity, MaxCapacity: h.Capacity, Weight: max(1, h.Weight), State: Idle, LastSeen: time.Now()}, multi: h.Slots || h.Capacity > 1, slots: make(map[uint64]assignment), inbox: make(chan *pb.Task, 24), interrupt: make(chan struct{}), stop: make(chan struct{})}
 	s.nodes = append(s.nodes, w)
 	slog.Info("joined", "worker", w.ID, "pid", w.PID)
 	return w, nil

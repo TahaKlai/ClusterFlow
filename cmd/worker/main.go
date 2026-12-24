@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
+	"io"
 
 	"github.com/TahaKlai/ClusterFlow/internal/cluster"
 	pb "github.com/TahaKlai/ClusterFlow/proto"
@@ -21,6 +22,9 @@ func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if os.Getenv("CF_RESEARCH_CHILD") == "1" {
+		go func() { io.Copy(io.Discard, os.Stdin); stop() }()
+	}
 	token := os.Getenv("CF_WORKER_TOKEN")
 	if len(token) < 24 {
 		slog.Error("CF_WORKER_TOKEN must contain at least 24 characters")

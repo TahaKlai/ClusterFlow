@@ -34,6 +34,14 @@ func TestAPI(t *testing.T) {
 			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
 		}
 	}
+	check("POST", "/strategy?mode=priority", "wrong", 401)
+	check("POST", "/strategy?mode=bogus", key, 400)
+	check("POST", "/strategy?mode=priority", key, 204)
+	if s.Metrics(0).Strategy != "priority" {
+		t.Fatal("strategy not applied")
+	}
+	check("POST", "/studies?workers=0", key, 400)
+	check("POST", "/jobs?kind=matrix&n=10000&parts=2", key, 400)
 	check("GET", "/health", "", 200)
 	check("GET", "/ready", "", 503)
 	check("GET", "/jobs", "wrong", 401)
