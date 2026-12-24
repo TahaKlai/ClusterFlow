@@ -51,6 +51,10 @@ func routes(s *cluster.Server, db *cluster.Store, token string) http.Handler {
 		j, err := s.Launch(cluster.Request{Spec: workloads.Spec{Kind: q.Get("kind"), N: n, Iterations: uint32(it), Seed: uint32(seed)}, Visual: q.Get("visual") == "1", Priority: priority, Parts: parts})
 		if err != nil {
 			code := 400
+			if s.Failed() {
+				http.Error(w, "storage unavailable", 503)
+				return
+			}
 			if errors.Is(err, cluster.ErrBusy) {
 				code = 429
 			}
@@ -63,6 +67,10 @@ func routes(s *cluster.Server, db *cluster.Store, token string) http.Handler {
 	})
 	mux.HandleFunc("DELETE /jobs/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if !s.Cancel(r.PathValue("id")) {
+			if s.Failed() {
+				http.Error(w, "storage unavailable", 503)
+				return
+			}
 			http.Error(w, "not active", 409)
 			return
 		}

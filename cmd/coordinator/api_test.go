@@ -43,6 +43,19 @@ func TestAPI(t *testing.T) {
 	check("POST", "/studies?workers=0", key, 400)
 	check("POST", "/jobs?kind=matrix&n=10000&parts=2", key, 400)
 	check("GET", "/health", "", 200)
+	check("GET", "/storage", key, 200)
+	check("DELETE", "/history?keep=1", key, 400)
+	check("DELETE", "/history?keep=0&confirm=prune", key, 200)
+	check("DELETE", "/history?keep=0&confirm=prune", "wrong", 401)
+	for _, origin := range []string{"http://localhost:50880", "https://127.0.0.1:50880"} {
+		req := httptest.NewRequest("GET", "http://127.0.0.1:50880/health", nil)
+		req.Header.Set("Origin", origin)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != 403 {
+			t.Fatal("unexpected origin accepted")
+		}
+	}
 	check("GET", "/ready", "", 503)
 	check("GET", "/jobs", "wrong", 401)
 	check("POST", "/jobs?n=0&parts=5", key, 400)

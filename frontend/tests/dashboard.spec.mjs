@@ -315,3 +315,47 @@ test("placement, tile recovery, research and exports", async ({ page }) => {
     rmdirSync(dir);
   }
 });
+
+test("history search and ordering precede pagination, expired cookies return to pairing", async ({
+  page,
+  context,
+}) => {
+  const dir = mkdtempSync(join(tmpdir(), "cf-pages-")),
+    db = join(dir, "pages.db");
+  const cluster = await start(db);
+  try {
+    await page.goto(url);
+    await page.locator("[name=code]").fill(cluster.code);
+    await page.keyboard.press("Enter");
+    await expect(page.getByText("Connected", { exact: true })).toBeVisible();
+    let first;
+    for (let i = 0; i < 27; i++) {
+      const response = await page.request.post(
+        url + "/jobs?n=" + (500 - i) + "&parts=1",
+        { headers: { "X-ClusterFlow": "dashboard" } },
+      );
+      expect(response.status()).toBe(202);
+      if (!i) first = (await response.json()).ID;
+    }
+    await page.getByRole("link", { name: "Execution History" }).click();
+    const rows = page.locator("tbody tr");
+    await expect(rows).toHaveCount(25);
+    await expect(rows.first()).toContainText("474");
+    await page.getByLabel("Sort jobs").selectOption("Largest");
+    await expect(rows.first()).toContainText("500");
+    await page.getByRole("button", { name: "Next" }).click();
+    await expect(rows).toHaveCount(2);
+    await page.getByLabel("Search jobs").fill(first);
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText("500");
+    await context.clearCookies();
+    await page.reload();
+    await expect(page.getByLabel("Pairing code")).toBeVisible();
+  } finally {
+    await page.close();
+    await cluster.stop();
+    expect(cluster.children.every((c) => c.exitCode === 0)).toBe(true);
+    unlinkSync(db);
+    rmdirSync(dir);
+  }
+});

@@ -41,9 +41,10 @@ export async function start(db = "bin/dashboard.db") {
     };
     delete env.CF_API_TOKEN;
     delete env.CF_PAIR;
-    delete env.CF_TLS_CA;
-    delete env.CF_TLS_CERT;
-    delete env.CF_TLS_KEY;
+    if (env.CF_TLS_CA || env.CF_TLS_CERT || env.CF_TLS_KEY)
+      throw Error(
+        "TLS requires direct coordinator and worker launch. See API.md.",
+      );
     if (name === "worker") delete env.CF_HISTORY_KEEP;
     const p = spawn(
       resolve(root, "bin", name + (process.platform === "win32" ? ".exe" : "")),
@@ -100,7 +101,7 @@ if (
     url,
     "\nLocal pairing code:",
     code,
-    "\nPress Ctrl+C or run ./scripts/stop.ps1 to stop.",
+    "\nPress Ctrl+C or use the stop script for your platform.",
   );
   async function shutdown() {
     clearInterval(timer);

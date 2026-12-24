@@ -173,6 +173,9 @@ func (s *Server) enqueue(req Request, immediate, demonstration bool) (*Job, erro
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.Failed() {
+		return nil, ErrBusy
+	}
 	active, idle, free := 0, 0, 0
 	for _, j := range s.jobs {
 		if !j.State.terminal() {
