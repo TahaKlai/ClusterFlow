@@ -26,6 +26,8 @@ type Registration struct {
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Capacity      uint32                 `protobuf:"varint,2,opt,name=capacity,proto3" json:"capacity,omitempty"`
 	Pid           int64                  `protobuf:"varint,3,opt,name=pid,proto3" json:"pid,omitempty"`
+	Weight        uint32                 `protobuf:"varint,4,opt,name=weight,proto3" json:"weight,omitempty"`
+	Slots         bool                   `protobuf:"varint,5,opt,name=slots,proto3" json:"slots,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -79,6 +81,20 @@ func (x *Registration) GetPid() int64 {
 		return x.Pid
 	}
 	return 0
+}
+
+func (x *Registration) GetWeight() uint32 {
+	if x != nil {
+		return x.Weight
+	}
+	return 0
+}
+
+func (x *Registration) GetSlots() bool {
+	if x != nil {
+		return x.Slots
+	}
+	return false
 }
 
 type Result struct {
@@ -278,6 +294,7 @@ type Task struct {
 	Last          uint64                 `protobuf:"varint,3,opt,name=last,proto3" json:"last,omitempty"`
 	Attempt       uint32                 `protobuf:"varint,4,opt,name=attempt,proto3" json:"attempt,omitempty"`
 	Demonstration bool                   `protobuf:"varint,5,opt,name=demonstration,proto3" json:"demonstration,omitempty"`
+	Cancel        bool                   `protobuf:"varint,6,opt,name=cancel,proto3" json:"cancel,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -347,15 +364,24 @@ func (x *Task) GetDemonstration() bool {
 	return false
 }
 
+func (x *Task) GetCancel() bool {
+	if x != nil {
+		return x.Cancel
+	}
+	return false
+}
+
 var File_proto_cluster_proto protoreflect.FileDescriptor
 
 const file_proto_cluster_proto_rawDesc = "" +
 	"\n" +
-	"\x13proto/cluster.proto\x12\vclusterflow\"L\n" +
+	"\x13proto/cluster.proto\x12\vclusterflow\"z\n" +
 	"\fRegistration\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1a\n" +
 	"\bcapacity\x18\x02 \x01(\rR\bcapacity\x12\x10\n" +
-	"\x03pid\x18\x03 \x01(\x03R\x03pid\"D\n" +
+	"\x03pid\x18\x03 \x01(\x03R\x03pid\x12\x16\n" +
+	"\x06weight\x18\x04 \x01(\rR\x06weight\x12\x14\n" +
+	"\x05slots\x18\x05 \x01(\bR\x05slots\"D\n" +
 	"\x06Result\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x10\n" +
 	"\x03sum\x18\x02 \x01(\x04R\x03sum\x12\x18\n" +
@@ -366,13 +392,14 @@ const file_proto_cluster_proto_rawDesc = "" +
 	"\theartbeat\x18\x03 \x01(\bH\x00R\theartbeat\x12\x1a\n" +
 	"\astarted\x18\x04 \x01(\x04H\x00R\astarted\x12\x1a\n" +
 	"\aleaving\x18\x05 \x01(\bH\x00R\aleavingB\x06\n" +
-	"\x04body\"\x80\x01\n" +
+	"\x04body\"\x98\x01\n" +
 	"\x04Task\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x14\n" +
 	"\x05first\x18\x02 \x01(\x04R\x05first\x12\x12\n" +
 	"\x04last\x18\x03 \x01(\x04R\x04last\x12\x18\n" +
 	"\aattempt\x18\x04 \x01(\rR\aattempt\x12$\n" +
-	"\rdemonstration\x18\x05 \x01(\bR\rdemonstration2@\n" +
+	"\rdemonstration\x18\x05 \x01(\bR\rdemonstration\x12\x16\n" +
+	"\x06cancel\x18\x06 \x01(\bR\x06cancel2@\n" +
 	"\vCoordinator\x121\n" +
 	"\x04Join\x12\x12.clusterflow.Event\x1a\x11.clusterflow.Task(\x010\x01B*Z(github.com/TahaKlai/ClusterFlow/proto;pbb\x06proto3"
 

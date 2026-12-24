@@ -9,6 +9,8 @@ message Registration {
   string id = 1;
   uint32 capacity = 2;
   int64 pid = 3;
+  uint32 weight = 4;
+  bool slots = 5;
 }
 message Result {
   uint64 id = 1;
@@ -30,4 +32,5 @@ message Task {
   uint64 last = 3;
   uint32 attempt = 4;
   bool demonstration = 5;
+  bool cancel = 6;
 }

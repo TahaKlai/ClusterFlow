@@ -18,7 +18,8 @@ func Work(ctx context.Context, c pb.CoordinatorClient, id string, heartbeat time
 	if err != nil {
 		return err
 	}
-	if err = stream.Send(&pb.Event{Body: &pb.Event_Hello{Hello: &pb.Registration{Id: id, Capacity: 1, Pid: int64(os.Getpid())}}}); err != nil {
+	capacity := Setting("CAPACITY", 1, 1, 8)
+	if err = stream.Send(&pb.Event{Body: &pb.Event_Hello{Hello: &pb.Registration{Id: id, Capacity: uint32(capacity), Weight: uint32(Setting("WEIGHT", capacity, 1, 16)), Slots: true, Pid: int64(os.Getpid())}}}); err != nil {
 		return err
 	}
 	tasks := make(chan *pb.Task)
@@ -40,7 +41,12 @@ func Work(ctx context.Context, c pb.CoordinatorClient, id string, heartbeat time
 	ticker := time.NewTicker(heartbeat)
 	defer ticker.Stop()
 	replies := make(chan *pb.Event)
-	busy := false
+	type slot struct {
+		attempt uint32
+		stop    context.CancelFunc
+		done    chan struct{}
+	}
+	running := map[uint64]slot{}
 	for {
 		var event *pb.Event
 		select {
@@ -57,15 +63,29 @@ func Work(ctx context.Context, c pb.CoordinatorClient, id string, heartbeat time
 		case <-ticker.C:
 			event = &pb.Event{Body: &pb.Event_Heartbeat{Heartbeat: true}}
 		case t := <-tasks:
-			if busy {
+			if t.Cancel {
+				if old, ok := running[t.Id]; ok && old.attempt == t.Attempt {
+					old.stop()
+					<-old.done
+					delete(running, t.Id)
+				}
+				continue
+			}
+			if _, exists := running[t.Id]; exists || len(running) >= capacity {
 				return ErrBusy
 			}
-			busy = true
-			go func() {
+			taskCtx, stop := context.WithCancel(session)
+			done := make(chan struct{})
+			running[t.Id] = slot{t.Attempt, stop, done}
+			go func(session context.Context) {
+				defer close(done)
 				var sum uint64
 				for i := range passes {
 					v, e := workloads.Squares(session, t.First, t.Last)
 					if e != nil {
+						if session.Err() != nil {
+							return
+						}
 						select {
 						case failure <- e:
 						case <-session.Done():
@@ -96,11 +116,12 @@ func Work(ctx context.Context, c pb.CoordinatorClient, id string, heartbeat time
 				case replies <- &pb.Event{Body: &pb.Event_Result{Result: &pb.Result{Id: t.Id, Attempt: t.Attempt, Sum: sum}}}:
 				case <-session.Done():
 				}
-			}()
+			}(taskCtx)
 			continue
 		case event = <-replies:
-			if event.GetResult() != nil {
-				busy = false
+			if r := event.GetResult(); r != nil {
+				running[r.Id].stop()
+				delete(running, r.Id)
 			}
 		}
 		if err := stream.Send(event); err != nil {

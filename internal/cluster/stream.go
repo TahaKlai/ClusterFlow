@@ -13,7 +13,7 @@ import (
 )
 
 func (s *Server) register(h *pb.Registration) (*node, error) {
-	if h == nil || len(h.Id) == 0 || len(h.Id) > 64 || h.Capacity != 1 || h.Pid <= 0 {
+	if h == nil || len(h.Id) == 0 || len(h.Id) > 64 || h.Capacity < 1 || h.Capacity > 8 || h.Weight > 16 || h.Pid <= 0 {
 		return nil, status.Error(codes.InvalidArgument, "invalid registration")
 	}
 	s.mu.Lock()
@@ -26,7 +26,7 @@ func (s *Server) register(h *pb.Registration) (*node, error) {
 	if len(s.nodes) >= 32 {
 		return nil, status.Error(codes.ResourceExhausted, "cluster full")
 	}
-	w := &node{Worker: Worker{Registered: time.Now(), ID: h.Id, PID: h.Pid, Capacity: 1, State: Idle, LastSeen: time.Now()}, inbox: make(chan *pb.Task, 1), interrupt: make(chan struct{}), stop: make(chan struct{})}
+	w := &node{Worker: Worker{Registered: time.Now(), ID: h.Id, PID: h.Pid, Capacity: h.Capacity, MaxCapacity: h.Capacity, Weight: max(1, h.Weight), State: Idle, LastSeen: time.Now()}, multi: h.Slots || h.Capacity > 1, slots: make(map[uint64]assignment), inbox: make(chan *pb.Task, 24), interrupt: make(chan struct{}), stop: make(chan struct{})}
 	s.nodes = append(s.nodes, w)
 	slog.Info("joined", "worker", w.ID, "pid", w.PID)
 	return w, nil
@@ -48,9 +48,12 @@ func (s *Server) receive(w *node, e *pb.Event) {
 		s.expire(w, "graceful_exit")
 	case e.GetResult() != nil:
 		s.accept(w, e.GetResult())
-	case e.GetStarted() != 0 && w.Task == e.GetStarted() && !w.part.Started:
-		w.part.Started = true
-		s.record(w.job, w.part, "computing")
+	case e.GetStarted() != 0:
+		a, ok := w.slots[e.GetStarted()]
+		if ok && !a.p.Started {
+			a.p.Started = true
+			s.record(a.j, a.p, "computing")
+		}
 	}
 }
 func (s *Server) Join(stream grpc.BidiStreamingServer[pb.Event, pb.Task]) error {

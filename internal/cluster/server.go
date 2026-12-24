@@ -42,17 +42,20 @@ func DefaultConfig() Config {
 }
 
 type Worker struct {
-	ID         string
-	PID        int64
-	Capacity   uint32
-	Busy       bool
-	State      State
-	Registered time.Time
-	LastSeen   time.Time
-	Task       uint64
+	ID                            string
+	PID                           int64
+	Capacity, MaxCapacity, Weight uint32
+	Tasks                         []uint64
+	Busy                          bool
+	State                         State
+	Registered                    time.Time
+	LastSeen                      time.Time
+	Task                          uint64
 }
 type node struct {
 	Worker
+	slots     map[uint64]assignment
+	multi     bool
 	inbox     chan *pb.Task
 	interrupt chan struct{}
 	stop      chan struct{}
@@ -146,13 +149,14 @@ func (s *Server) submit(n, count uint64, immediate bool, demo ...bool) (*Job, er
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	active, idle := 0, 0
+	active, idle, free := 0, 0, 0
 	for _, j := range s.jobs {
 		if !j.State.terminal() {
 			active++
 		}
 	}
 	for _, w := range s.nodes {
+		free += w.free()
 		if w.State == Idle {
 			idle++
 		}
@@ -161,7 +165,7 @@ func (s *Server) submit(n, count uint64, immediate bool, demo ...bool) (*Job, er
 	if demonstration && (idle < 2 || active != 0) {
 		return nil, ErrBusy
 	}
-	if active >= s.cfg.Limit || immediate && idle < int(count) {
+	if active >= s.cfg.Limit || immediate && free < int(count) {
 		return nil, ErrBusy
 	}
 	now := time.Now()
@@ -256,9 +260,11 @@ func (s *Server) finish(j *Job, state State) {
 			p.State = state
 		}
 	}
-	for _, w := range s.nodes {
-		if w.job == j {
-			s.drop(w)
+	for _, w := range append([]*node(nil), s.nodes...) {
+		for _, a := range w.slots {
+			if a.j == j {
+				s.withdraw(w, a)
+			}
 		}
 	}
 	s.record(j, nil, string(state))
@@ -291,8 +297,10 @@ func (s *Server) fail(j *Job, p *Part, why string) {
 }
 func (s *Server) expire(w *node, reason string) {
 	s.drop(w)
-	if w.part != nil {
-		s.fail(w.job, w.part, reason)
+	for _, a := range w.slots {
+		if !a.j.State.terminal() {
+			s.fail(a.j, a.p, reason)
+		}
 	}
 }
 func (s *Server) tick(now time.Time) {
@@ -302,8 +310,13 @@ func (s *Server) tick(now time.Time) {
 		}
 		if now.Sub(w.LastSeen) >= s.cfg.Expiry {
 			s.expire(w, "heartbeat_expired")
-		} else if w.part != nil && !now.Before(w.part.Until) {
-			s.expire(w, "lease_expired")
+		} else {
+			for _, a := range w.slots {
+				if !now.Before(a.p.Until) {
+					s.withdraw(w, a)
+					s.fail(a.j, a.p, "lease_expired")
+				}
+			}
 		}
 	}
 	keep := s.jobs[:0]
@@ -327,15 +340,12 @@ func (s *Server) tick(now time.Time) {
 			for offset := range s.nodes {
 				idx := (s.cursor + offset) % len(s.nodes)
 				w := s.nodes[idx]
-				if w.State != Idle {
+				if w.free() == 0 {
 					continue
 				}
 				s.cursor = (idx + 1) % len(s.nodes)
-				w.State = Running
-				w.Busy = true
-				w.part = p
-				w.job = j
-				w.Task = p.Task
+				w.slots[p.Task] = assignment{j, p}
+				w.refresh()
 				j.State = Running
 				p.State = Running
 				p.Worker = w.ID
@@ -352,7 +362,8 @@ func (s *Server) tick(now time.Time) {
 	s.jobs = keep
 }
 func (s *Server) accept(w *node, r *pb.Result) bool {
-	p, j := w.part, w.job
+	a := w.slots[r.Id]
+	p, j := a.p, a.j
 	now := time.Now()
 	if w.State != Running || p == nil || p.State != Running || r.Id != p.Task || r.Attempt != p.Attempt || !now.Before(p.Until) || !now.Before(j.Deadline) || now.Sub(w.LastSeen) >= s.cfg.Expiry {
 		s.rejected++
@@ -363,11 +374,8 @@ func (s *Server) accept(w *node, r *pb.Result) bool {
 		s.expire(w, "invalid_result")
 		return false
 	}
-	w.part = nil
-	w.job = nil
-	w.Task = 0
-	w.State = Idle
-	w.Busy = false
+	delete(w.slots, r.Id)
+	w.refresh()
 	p.State = Completed
 	p.Sum = r.Sum
 	j.Sum += r.Sum
