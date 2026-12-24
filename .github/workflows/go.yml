@@ -1,5 +1,5 @@
 name: Go
-on: [push, pull_request]
+on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
 jobs:
@@ -22,8 +22,15 @@ jobs:
         shell: pwsh
       - run: ./scripts/recovery.ps1 -RestartCoordinator
         shell: pwsh
-  dashboard:
-    runs-on: ubuntu-latest
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v5
@@ -35,16 +42,36 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: frontend/package-lock.json
+      - run: go mod download && go mod verify
       - run: mkdir -p bin && go build -o bin/ ./cmd/...
+      - run: CF_STRESS_SECONDS=2 go test -count=1 ./...
+      - run: node scripts/check-data.mjs
       - name: Validate measured dataset and regenerate tables
         run: |
           node scripts/report.mjs
           git diff --exit-code -- benchmarks
       - name: Smoke-test isolated scheduling experiments
+        if: runner.os == 'Linux'
         run: |
           ./bin/study -workers 2 -cases small -reps 2 > "$RUNNER_TEMP/smoke.json"
           node -e "const rows=require(process.env.RUNNER_TEMP+'/smoke.json');if(rows.length!==10||!rows.every(r=>r.JobsSec>0))process.exit(1)"
-      - run: npm --prefix frontend ci
+      - run: npm --prefix frontend ci --no-audit --no-fund
       - run: npm --prefix frontend run lint
       - run: npm --prefix frontend run build
       - run: npm --prefix frontend test
+      - run: python scripts/package.py
+      - name: Check archive and run both launch scripts
+        run: |
+          cd bin
+          sha256sum -c *.sha256
+          python -m zipfile -e ClusterFlow-*.zip extracted
+          cd ..
+          node frontend/package-smoke.mjs bin/extracted
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ClusterFlow-${{ runner.os }}
+          path: |
+            bin/*.zip
+            bin/*.sha256
+          if-no-files-found: error
+          retention-days: 7

@@ -1,0 +1,9 @@
+# Optional environment variables. This file is not loaded automatically.
+CF_CAPACITY=2
+CF_HEARTBEAT_MS=300
+# CF_HISTORY_KEEP=1000
+# Leave retention unset to keep all history.
+# Direct binary TLS only. Supply credentials separately.
+# CF_TLS_CERT=server.pem
+# CF_TLS_KEY=server-key.pem
+# CF_TLS_CA=ca.pem
