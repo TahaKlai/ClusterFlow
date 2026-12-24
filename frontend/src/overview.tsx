@@ -113,13 +113,11 @@ export function Overview({
     failed = (t.dead_letter ?? 0) + (t.timed_out ?? 0),
     ok = workers.filter(healthy),
     verified = jobs.filter((j) => j.Verified);
-  const times = jobs.flatMap((j) =>
-    j.History.filter((e) => e.Event === "accepted").map((e) => ms(e.At)),
-  );
+
   const end = Math.floor(ms(m.At) / 1000);
-  const series = Array.from({ length: 60 }, (_, i) => ({
-    time: clock(new Date((end - 60 + i) * 1000).toISOString()),
-    tasks: times.filter((x) => Math.floor(x / 1000) === end - 60 + i).length,
+  const series = m.Throughput.map((tasks, i) => ({
+    time: clock(new Date((end - m.Throughput.length + i) * 1000).toISOString()),
+    tasks,
   }));
   const latency =
     verified.reduce((sum, j) => sum + duration(j), 0) / verified.length;
@@ -144,7 +142,7 @@ export function Overview({
     },
     {
       title: "Throughput",
-      value: series[59].tasks,
+      value: series.at(-1)?.tasks ?? "—",
       info: "Last full second",
       Icon: Zap,
       color: "cyan",
@@ -188,7 +186,7 @@ export function Overview({
           <h2>
             <Activity />
             Task throughput
-            <small className="ml-auto">Last 60 seconds · tasks/s</small>
+            <small className="ml-auto">{series.length} s · tasks/s</small>
           </h2>
           <ResponsiveContainer width="100%" height={182}>
             <AreaChart

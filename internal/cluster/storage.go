@@ -122,7 +122,34 @@ type Event struct {
 	Job      string
 	Record
 }
+type bucket struct {
+	second int64
+	count  int
+}
+
+func (s *Server) count(second int64) {
+	b := &s.rates[second%61]
+	if b.second != second {
+		*b = bucket{second: second}
+	}
+	b.count++
+}
+
+// Only complete wall-clock seconds from this process are observable.
+func (s *Server) throughput(now time.Time) []int {
+	out := make([]int, 0, 60)
+	for second := max(now.Unix()-60, s.started.Unix()+1); second < now.Unix(); second++ {
+		b := s.rates[second%61]
+		if b.second != second {
+			b.count = 0
+		}
+		out = append(out, b.count)
+	}
+	return out
+}
+
 type Metrics struct {
+	Throughput         []int
 	Started            time.Time
 	Workers            []Worker
 	Jobs, Tasks        map[State]int
@@ -135,6 +162,7 @@ func (s *Server) Metrics(after uint64) Metrics {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	m := Metrics{Started: s.started, Workers: s.workers(), Jobs: map[State]int{}, Tasks: map[State]int{}, Rejected: s.rejected, Sequence: s.version, At: time.Now()}
+	m.Throughput = s.throughput(m.At)
 	for _, j := range s.jobs {
 		m.Jobs[j.State]++
 		for _, p := range j.Parts {

@@ -101,6 +101,7 @@ type Server struct {
 	save               func(*Job) error
 	recent             []Event
 	version            uint64
+	rates              [61]bucket
 	started            time.Time
 	Token              string
 }
@@ -231,6 +232,9 @@ func (s *Server) record(j *Job, p *Part, event string) {
 		r.Attempt = p.Attempt
 	}
 	j.History = append(j.History, r)
+	if event == "accepted" {
+		s.count(r.At.Unix())
+	}
 	s.version++
 	s.recent = append(s.recent, Event{s.version, j.ID, r})
 	if len(s.recent) > 128 {

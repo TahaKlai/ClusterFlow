@@ -42,6 +42,7 @@ export type Activity = Log & { Job: string; Sequence: number };
 export type Metrics = {
   At: string;
   Started: string;
+  Throughput: number[];
   Sequence: number;
   Rejected: number;
   Tasks: Record<string, number>;
