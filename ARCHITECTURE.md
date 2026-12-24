@@ -1,31 +1,74 @@
-# Execution model
+# Execution and recovery
 
-The coordinator owns the registry and scheduler. Embedding the small HTTP adapter and scheduling policy keeps reservation atomic without a second service transaction. Each worker creates a random ID at startup and reuses it on reconnect. Its PID is self-reported.
+A single coordinator owns scheduling and durable transitions. Its mutex protects the registry, round-robin cursor, partition ownership and result acceptance like a Java synchronized block. Each worker has a one-entry assignment channel, comparable to a bounded BlockingQueue. A separate goroutine performs arithmetic while the stream loop continues sending heartbeats. Context cancellation signals the computation to stop cooperatively.
 
-A worker moves from disconnected to idle to busy and back to idle after a validated result. A broken stream removes the worker. Jobs move from submitted to rejected or assigned, then verified, failed or timed out. Each request reserves all slots under one mutex. A one-entry channel per worker transfers ownership to its stream goroutine. Each stream permits one outstanding task. IDs increase within a coordinator lifetime.
-
-For partition i starting at zero, the inclusive endpoints are floor(i n / p) + 1 and floor((i + 1) n / p). The worker loops over the integers. The coordinator checks S(last) − S(first − 1), where S(k) = k(k+1)(2k+1)/6. Even the numerator fits uint64 at the input cap. This verifies arithmetic, without proving worker identity.
-
-## Failure semantics
+## Worker communication
 
 ```mermaid
 sequenceDiagram
-    participant Client
-    participant Coordinator
-    participant Worker
-    Worker->>Coordinator: Register
-    Coordinator->>Worker: Assigned range
-    Worker--xCoordinator: Stream breaks
-    Coordinator->>Client: Fail pending request
-    Worker->>Coordinator: Reconnect if still alive
+    participant W as Worker
+    participant C as Coordinator
+    W->>C: Join with worker credential, ID and PID
+    loop While connected
+        W->>C: Heartbeat
+    end
+    W->>C: Leaving on graceful shutdown
+    C->>C: Remove registration and retry interrupted work
 ```
 
-One dispatch attempt per partition. No replay or exactly-once guarantee. A lost response leaves execution uncertain. A five-second HTTP context bounds caller waiting. Assigned work may finish after cancellation. A silent worker can occupy a slot until disconnect. The demo force-stops only children it started. Standalone binaries handle Ctrl+C.
+The worker transitions from idle to running and back on acceptance. Stream loss makes it suspect and ineligible for dispatch. Expiry marks it offline and removes it. Reconnection reuses the process ID string generated at startup. A graceful exit relinquishes outstanding work. Cancellation and lease expiry close the affected stream so the worker reconnects.
 
-## Interview notes
+## Task execution
 
-**Why lock the registry?** Two requests could otherwise reserve the same idle worker. A Go mutex protects the check and update like a Java synchronized block.
+```mermaid
+sequenceDiagram
+    participant API
+    participant C as Coordinator
+    participant DB as SQLite
+    participant W as Worker
+    API->>C: Submit n and partition count
+    C->>DB: Persist queued job
+    C->>DB: Persist assignment and attempt
+    C->>W: Range, task ID and attempt
+    W->>C: Partial sum
+    C->>C: Check ownership, lease, attempt and arithmetic
+    C->>DB: Save accepted partition and aggregate together
+    C-->>API: Publish metrics and events
+```
 
-**Why use a buffered result channel?** Like a bounded Java BlockingQueue, it holds one reply per assignment even after the caller times out. A goroutine is a runtime-scheduled concurrent function. Blocking its send forever would leak that goroutine.
+Partition i of p covers floor(i n / p) + 1 through floor((i + 1) n / p). Check each sum against S(last) − S(first − 1), where S(k) = k(k+1)(2k+1)/6. At the input cap even the numerator fits uint64.
 
-**Why pass context?** It carries cooperative cancellation and deadlines across calls. Like checking Java interruption, code must observe cancellation. The generated CoordinatorClient interface abstracts RPC calls independently of connection setup.
+Partitions move from queued to running, then completed or backoff. A retry waits base × 2^(attempt − 1) before becoming eligible. Exhaustion dead-letters the job. Cancellation and deadline expiry terminate unfinished partitions. Accepted partitions remain intact. Job state stays running while partitions retry.
+
+## Failure recovery
+
+```mermaid
+sequenceDiagram
+    participant A as Worker A
+    participant C as Coordinator
+    participant B as Worker B
+    C->>A: Attempt 1
+    A--xC: Heartbeats stop
+    C->>C: Expire heartbeat and persist backoff
+    C->>B: Attempt 2
+    B->>C: Valid result
+    C->>C: Persist once
+    B->>C: Replay result
+    C->>C: Reject duplicate
+```
+
+At-least-once delivery permits repeated execution after a lost response. Here retries are bounded, so cancellation, deadlines, unavailable workers and exhausted attempts can prevent completion. Only a current stream with a matching task and attempt inside its lease can contribute. A partition is accepted at most once. This does not guarantee exactly-once execution or deduplicate separate HTTP submissions.
+
+SQLite stores a job snapshot and its chronological history in one atomic row update per transition. On restart the coordinator restores active jobs, preserves accepted sums and charges interrupted assignments against the retry budget. A crash between acceptance and final completion is reconciled from partition state. A write failure stops the coordinator to avoid serving uncommitted progress.
+
+## Trade-offs
+
+One coordinator and synchronous SQLite writes under the scheduler lock limit throughput. No replication, TLS, automatic history pruning or dead-letter redrive. Events are bounded and volatile. Dead-letter history remains queryable in SQLite. Workers are trusted local processes. Authentication uses shared role credentials and PIDs are self-reported. The demo only terminates handles it created.
+
+## Interview questions
+
+**Why separate leases and heartbeats?** A responsive process can have a stuck computation. A lease limits that attempt independently.
+
+**Why persist before dispatch?** A crash can otherwise leave a running worker with no durable ownership record.
+
+**Why reject an old but correct result?** A replacement may already own the task. Attempt checks prevent both results from changing the aggregate.
