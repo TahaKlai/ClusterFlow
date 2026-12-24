@@ -79,6 +79,7 @@ func Work(ctx context.Context, c pb.CoordinatorClient, id string, heartbeat time
 			running[t.Id] = slot{t.Attempt, stop, done}
 			go func(session context.Context) {
 				defer close(done)
+				start := time.Now()
 				var sum uint64
 				for i := range passes {
 					v, e := workloads.Squares(session, t.First, t.Last)
@@ -113,7 +114,7 @@ func Work(ctx context.Context, c pb.CoordinatorClient, id string, heartbeat time
 					}
 				}
 				select {
-				case replies <- &pb.Event{Body: &pb.Event_Result{Result: &pb.Result{Id: t.Id, Attempt: t.Attempt, Sum: sum}}}:
+				case replies <- &pb.Event{Body: &pb.Event_Result{Result: &pb.Result{Id: t.Id, Attempt: t.Attempt, Sum: sum, ComputeNs: uint64(time.Since(start))}}}:
 				case <-session.Done():
 				}
 			}(taskCtx)

@@ -52,6 +52,16 @@ func live(mux *http.ServeMux, s *cluster.Server, db *cluster.Store, token string
 		}
 		writeJSON(w, rows)
 	})
+	mux.HandleFunc("POST /strategy", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		capacity, _ := strconv.Atoi(q.Get("capacity"))
+		weight, _ := strconv.Atoi(q.Get("weight"))
+		if !s.Configure(q.Get("mode"), q.Get("worker"), capacity, weight) {
+			http.Error(w, "Invalid strategy, capacity or weight", 400)
+			return
+		}
+		w.WriteHeader(204)
+	})
 	slots := make(chan struct{}, 16)
 	mux.HandleFunc("GET /events", func(w http.ResponseWriter, r *http.Request) {
 		select {

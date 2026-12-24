@@ -102,6 +102,8 @@ type Result struct {
 	Id            uint64                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
 	Sum           uint64                 `protobuf:"varint,2,opt,name=sum,proto3" json:"sum,omitempty"`
 	Attempt       uint32                 `protobuf:"varint,3,opt,name=attempt,proto3" json:"attempt,omitempty"`
+	ComputeNs     uint64                 `protobuf:"varint,4,opt,name=compute_ns,json=computeNs,proto3" json:"compute_ns,omitempty"`
+	Data          []byte                 `protobuf:"bytes,5,opt,name=data,proto3" json:"data,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -155,6 +157,20 @@ func (x *Result) GetAttempt() uint32 {
 		return x.Attempt
 	}
 	return 0
+}
+
+func (x *Result) GetComputeNs() uint64 {
+	if x != nil {
+		return x.ComputeNs
+	}
+	return 0
+}
+
+func (x *Result) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
 }
 
 type Event struct {
@@ -295,6 +311,11 @@ type Task struct {
 	Attempt       uint32                 `protobuf:"varint,4,opt,name=attempt,proto3" json:"attempt,omitempty"`
 	Demonstration bool                   `protobuf:"varint,5,opt,name=demonstration,proto3" json:"demonstration,omitempty"`
 	Cancel        bool                   `protobuf:"varint,6,opt,name=cancel,proto3" json:"cancel,omitempty"`
+	Kind          string                 `protobuf:"bytes,7,opt,name=kind,proto3" json:"kind,omitempty"`
+	Size          uint64                 `protobuf:"varint,8,opt,name=size,proto3" json:"size,omitempty"`
+	Iterations    uint32                 `protobuf:"varint,9,opt,name=iterations,proto3" json:"iterations,omitempty"`
+	Tile          uint32                 `protobuf:"varint,10,opt,name=tile,proto3" json:"tile,omitempty"`
+	Seed          uint32                 `protobuf:"varint,11,opt,name=seed,proto3" json:"seed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -371,6 +392,41 @@ func (x *Task) GetCancel() bool {
 	return false
 }
 
+func (x *Task) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *Task) GetSize() uint64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+func (x *Task) GetIterations() uint32 {
+	if x != nil {
+		return x.Iterations
+	}
+	return 0
+}
+
+func (x *Task) GetTile() uint32 {
+	if x != nil {
+		return x.Tile
+	}
+	return 0
+}
+
+func (x *Task) GetSeed() uint32 {
+	if x != nil {
+		return x.Seed
+	}
+	return 0
+}
+
 var File_proto_cluster_proto protoreflect.FileDescriptor
 
 const file_proto_cluster_proto_rawDesc = "" +
@@ -381,25 +437,36 @@ const file_proto_cluster_proto_rawDesc = "" +
 	"\bcapacity\x18\x02 \x01(\rR\bcapacity\x12\x10\n" +
 	"\x03pid\x18\x03 \x01(\x03R\x03pid\x12\x16\n" +
 	"\x06weight\x18\x04 \x01(\rR\x06weight\x12\x14\n" +
-	"\x05slots\x18\x05 \x01(\bR\x05slots\"D\n" +
+	"\x05slots\x18\x05 \x01(\bR\x05slots\"w\n" +
 	"\x06Result\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x10\n" +
 	"\x03sum\x18\x02 \x01(\x04R\x03sum\x12\x18\n" +
-	"\aattempt\x18\x03 \x01(\rR\aattempt\"\xc9\x01\n" +
+	"\aattempt\x18\x03 \x01(\rR\aattempt\x12\x1d\n" +
+	"\n" +
+	"compute_ns\x18\x04 \x01(\x04R\tcomputeNs\x12\x12\n" +
+	"\x04data\x18\x05 \x01(\fR\x04data\"\xc9\x01\n" +
 	"\x05Event\x121\n" +
 	"\x05hello\x18\x01 \x01(\v2\x19.clusterflow.RegistrationH\x00R\x05hello\x12-\n" +
 	"\x06result\x18\x02 \x01(\v2\x13.clusterflow.ResultH\x00R\x06result\x12\x1e\n" +
 	"\theartbeat\x18\x03 \x01(\bH\x00R\theartbeat\x12\x1a\n" +
 	"\astarted\x18\x04 \x01(\x04H\x00R\astarted\x12\x1a\n" +
 	"\aleaving\x18\x05 \x01(\bH\x00R\aleavingB\x06\n" +
-	"\x04body\"\x98\x01\n" +
+	"\x04body\"\x88\x02\n" +
 	"\x04Task\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x14\n" +
 	"\x05first\x18\x02 \x01(\x04R\x05first\x12\x12\n" +
 	"\x04last\x18\x03 \x01(\x04R\x04last\x12\x18\n" +
 	"\aattempt\x18\x04 \x01(\rR\aattempt\x12$\n" +
 	"\rdemonstration\x18\x05 \x01(\bR\rdemonstration\x12\x16\n" +
-	"\x06cancel\x18\x06 \x01(\bR\x06cancel2@\n" +
+	"\x06cancel\x18\x06 \x01(\bR\x06cancel\x12\x12\n" +
+	"\x04kind\x18\a \x01(\tR\x04kind\x12\x12\n" +
+	"\x04size\x18\b \x01(\x04R\x04size\x12\x1e\n" +
+	"\n" +
+	"iterations\x18\t \x01(\rR\n" +
+	"iterations\x12\x12\n" +
+	"\x04tile\x18\n" +
+	" \x01(\rR\x04tile\x12\x12\n" +
+	"\x04seed\x18\v \x01(\rR\x04seed2@\n" +
 	"\vCoordinator\x121\n" +
 	"\x04Join\x12\x12.clusterflow.Event\x1a\x11.clusterflow.Task(\x010\x01B*Z(github.com/TahaKlai/ClusterFlow/proto;pbb\x06proto3"
 

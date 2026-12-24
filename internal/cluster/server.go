@@ -5,8 +5,10 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"github.com/TahaKlai/ClusterFlow/internal/scheduler"
 	"log/slog"
 	"os"
+	"sort"
 	"strconv"
 	"sync"
 	"time"
@@ -53,6 +55,7 @@ type Worker struct {
 	Task                          uint64
 }
 type node struct {
+	speed map[string]sample
 	Worker
 	slots     map[uint64]assignment
 	multi     bool
@@ -63,12 +66,14 @@ type node struct {
 	job       *Job
 }
 type Record struct {
+	Decision      *scheduler.Decision `json:",omitempty"`
 	At            time.Time
 	Task          uint64
 	Attempt       uint32
 	Worker, Event string
 }
 type Part struct {
+	decision               *scheduler.Decision
 	Worker                 string
 	PID                    int64
 	Task, First, Last, Sum uint64
@@ -84,6 +89,8 @@ type Report struct {
 	SumDecimal string
 }
 type Job struct {
+	Kind     string
+	Priority int
 	Report
 	ID                string
 	N                 uint64
@@ -98,7 +105,7 @@ type Server struct {
 	mu                 sync.Mutex
 	cfg                Config
 	nodes              []*node
-	cursor             int
+	policy             scheduler.Policy
 	jobs               []*Job
 	sequence, rejected uint64
 	save               func(*Job) error
@@ -235,6 +242,12 @@ func (s *Server) record(j *Job, p *Part, event string) {
 		r.Worker = p.Worker
 		r.Attempt = p.Attempt
 	}
+	if p != nil && event == "assigned_round_robin" {
+		r.Decision = p.decision
+		if p.decision.Strategy != scheduler.Round {
+			r.Event = "assigned_" + p.decision.Strategy
+		}
+	}
 	j.History = append(j.History, r)
 	if event == "accepted" {
 		s.count(r.At.Unix())
@@ -274,6 +287,7 @@ func (s *Server) drop(w *node) {
 	if w.State == Offline {
 		return
 	}
+	s.policy.Forget(w.ID)
 	w.State = Offline
 	close(w.stop)
 	for i, n := range s.nodes {
@@ -332,34 +346,43 @@ func (s *Server) tick(now time.Time) {
 			s.finish(j, TimedOut)
 			continue
 		}
+	}
+	clear(s.jobs[len(keep):])
+	s.jobs = keep
+	order := s.jobs
+	if s.policy.Name() == scheduler.Priority {
+		order = append([]*Job(nil), s.jobs...)
+		sort.SliceStable(order, func(a, b int) bool {
+			x, y := order[a], order[b]
+			return scheduler.Age(x.Priority, x.Created, now) > scheduler.Age(y.Priority, y.Created, now)
+		})
+	}
+	for _, j := range order {
+		if j.State.terminal() {
+			continue
+		}
 		for k := range j.Parts {
 			p := &j.Parts[k]
 			if p.State != Queued && (p.State != Retry || now.Before(p.Until)) {
 				continue
 			}
-			for offset := range s.nodes {
-				idx := (s.cursor + offset) % len(s.nodes)
-				w := s.nodes[idx]
-				if w.free() == 0 {
-					continue
-				}
-				s.cursor = (idx + 1) % len(s.nodes)
-				w.slots[p.Task] = assignment{j, p}
-				w.refresh()
-				j.State = Running
-				p.State = Running
-				p.Worker = w.ID
-				p.PID = w.PID
-				p.Attempt++
-				p.Until = now.Add(s.cfg.Lease)
-				s.record(j, p, "assigned_round_robin")
-				w.inbox <- &pb.Task{Demonstration: j.Demonstration, Id: p.Task, First: p.First, Last: p.Last, Attempt: p.Attempt}
-				break
+			w, d := s.pick(j, now)
+			if w == nil {
+				return
 			}
+			p.decision = &d
+			w.slots[p.Task] = assignment{j, p}
+			w.refresh()
+			j.State = Running
+			p.State = Running
+			p.Worker = w.ID
+			p.PID = w.PID
+			p.Attempt++
+			p.Until = now.Add(s.cfg.Lease)
+			s.record(j, p, "assigned_round_robin")
+			w.inbox <- &pb.Task{Demonstration: j.Demonstration, Id: p.Task, First: p.First, Last: p.Last, Attempt: p.Attempt}
 		}
 	}
-	clear(s.jobs[len(keep):])
-	s.jobs = keep
 }
 func (s *Server) accept(w *node, r *pb.Result) bool {
 	a := w.slots[r.Id]
@@ -374,6 +397,7 @@ func (s *Server) accept(w *node, r *pb.Result) bool {
 		s.expire(w, "invalid_result")
 		return false
 	}
+	w.observe(j, p, r.ComputeNs)
 	delete(w.slots, r.Id)
 	w.refresh()
 	p.State = Completed

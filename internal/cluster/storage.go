@@ -149,6 +149,7 @@ func (s *Server) throughput(now time.Time) []int {
 }
 
 type Metrics struct {
+	Strategy           string
 	Throughput         []int
 	Started            time.Time
 	Workers            []Worker
@@ -161,7 +162,7 @@ type Metrics struct {
 func (s *Server) Metrics(after uint64) Metrics {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	m := Metrics{Started: s.started, Workers: s.workers(), Jobs: map[State]int{}, Tasks: map[State]int{}, Rejected: s.rejected, Sequence: s.version, At: time.Now()}
+	m := Metrics{Strategy: s.policy.Name(), Started: s.started, Workers: s.workers(), Jobs: map[State]int{}, Tasks: map[State]int{}, Rejected: s.rejected, Sequence: s.version, At: time.Now()}
 	m.Throughput = s.throughput(m.At)
 	for _, j := range s.jobs {
 		m.Jobs[j.State]++
