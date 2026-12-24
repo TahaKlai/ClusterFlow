@@ -254,6 +254,21 @@ test("placement, tile recovery, research and exports", async ({ page }) => {
           ),
       )
       .toBe(255);
+    await snap("tile-recovery");
+    await page.locator("input[name=visual]").uncheck();
+    await page.getByRole("button", { name: "Run workload" }).click();
+    await expect(page.getByText(/Presentation pacing enabled/)).toHaveCount(0);
+    await expect(page.getByText(/Verified ·/)).toBeVisible();
+    await expect(page.locator(".lab canvas")).toBeVisible();
+    await expect
+      .poll(() =>
+        page
+          .locator("canvas")
+          .evaluate(
+            (el) => el.getContext("2d").getImageData(100, 100, 1, 1).data[3],
+          ),
+      )
+      .toBe(255);
     await snap("mandelbrot");
     await nav("Scheduling Strategies");
     await expect(page.locator("tbody")).toContainText("Resource-Aware");
@@ -261,6 +276,14 @@ test("placement, tile recovery, research and exports", async ({ page }) => {
     await nav("Research Laboratory");
     await expect(page.locator("tbody tr")).toHaveCount(5);
     await snap("research");
+    if (process.env.CF_PHASE6) {
+      await page
+        .locator(".duo")
+        .first()
+        .evaluate((el) => el.scrollIntoView());
+      await snap("scaling");
+      await page.evaluate(() => window.scrollTo(0, 0));
+    }
     await page.locator("[name=scenario]").selectOption("small");
     await page.locator("[name=workers]").selectOption("2");
     await page.locator("[name=reps]").fill("2");

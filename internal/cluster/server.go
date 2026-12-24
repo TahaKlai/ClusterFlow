@@ -272,11 +272,8 @@ func (s *Server) record(j *Job, p *Part, event string) {
 		r.Worker = p.Worker
 		r.Attempt = p.Attempt
 	}
-	if p != nil && event == "assigned_round_robin" {
+	if p != nil && p.decision != nil && event == "assigned_"+p.decision.Strategy {
 		r.Decision = p.decision
-		if p.decision.Strategy != scheduler.Round {
-			r.Event = "assigned_" + p.decision.Strategy
-		}
 	}
 	j.History = append(j.History, r)
 	if event == "accepted" {
@@ -417,7 +414,7 @@ func (s *Server) tick(now time.Time) {
 			p.PID = w.PID
 			p.Attempt++
 			p.Until = now.Add(s.cfg.Lease)
-			s.record(j, p, "assigned_round_robin")
+			s.record(j, p, "assigned_"+d.Strategy)
 			w.inbox <- &pb.Task{Visual: j.Visual, Kind: j.Kind, Size: j.N, Seed: j.Seed, Iterations: j.Iterations, Demonstration: j.Demonstration || j.fault && p.Attempt == 1, Id: p.Task, First: p.First, Last: p.Last, Attempt: p.Attempt}
 		}
 	}

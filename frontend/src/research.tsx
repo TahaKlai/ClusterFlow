@@ -153,6 +153,24 @@ function Results({ rows, related }: { rows: Row[]; related: Row[] }) {
       ),
     };
   });
+  const pooled = modes.map((m) =>
+    rows
+      .filter((r) => r.Mode === m)
+      .flatMap((r) => r.Latencies)
+      .sort((a, b) => a - b),
+  );
+  const distribution = Array.from(
+    { length: pooled.every((x) => x.length >= 100) ? 100 : 95 },
+    (_, i) => ({
+      rank: i + 1,
+      ...Object.fromEntries(
+        modes.map((m, j) => [
+          m,
+          pooled[j][Math.ceil(((i + 1) * pooled[j].length) / 100) - 1],
+        ]),
+      ),
+    }),
+  );
   const failure = rows[0].Scenario === "failure";
   const curves = (metric: "Speedup" | "Efficiency") =>
     [...new Set(related.map((r) => r.Workers))]
@@ -216,7 +234,9 @@ function Results({ rows, related }: { rows: Row[]; related: Row[] }) {
             <tbody>
               {summary.map((s) => (
                 <tr key={s.mode}>
-                  <td>{title(s.mode)}</td>
+                  <td>
+                    {s.mode === "sequential" ? "Sequential" : title(s.mode)}
+                  </td>
                   <td>{s.runs}</td>
                   {[
                     s.jobs,
@@ -263,7 +283,14 @@ function Results({ rows, related }: { rows: Row[]; related: Row[] }) {
           <section className="panel chart" key={heading}>
             <h2>{heading}</h2>
             <ResponsiveContainer height={215} width="100%">
-              <BarChart data={summary} margin={{ top: 20, right: 12 }}>
+              <BarChart
+                data={
+                  ["util", "detection"].includes(keys[0])
+                    ? summary.filter((s) => s.mode !== "sequential")
+                    : summary
+                }
+                margin={{ top: 20, right: 12 }}
+              >
                 <CartesianGrid vertical={false} stroke="var(--line)" />
                 <XAxis dataKey="label" />
                 <YAxis width={53} />
@@ -283,6 +310,29 @@ function Results({ rows, related }: { rows: Row[]; related: Row[] }) {
           </section>
         ))}
       </div>
+      <section className="panel chart">
+        <h2>Latency distribution · ms by percentile</h2>
+        <ResponsiveContainer width="100%" height={228}>
+          <LineChart data={distribution} margin={{ top: 12, right: 24 }}>
+            <CartesianGrid stroke="var(--line)" />
+            <XAxis dataKey="rank" tickFormatter={(x) => "P" + x} />
+            <YAxis />
+            <Tooltip contentStyle={tip} />
+            <Legend />
+            {modes.map((m, i) => (
+              <Line
+                dataKey={m}
+                name={abbreviate(m)}
+                key={m}
+                stroke={colors[i]}
+                strokeWidth={2}
+                dot={false}
+                isAnimationActive={false}
+              />
+            ))}
+          </LineChart>
+        </ResponsiveContainer>
+      </section>
       <section className="panel">
         <h2>Worker utilization and distribution</h2>
         {summary

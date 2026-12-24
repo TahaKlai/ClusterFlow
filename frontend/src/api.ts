@@ -202,9 +202,7 @@ export const labels: Record<string, string> = {
 export function label(e: Log) {
   if (e.Event.startsWith("assigned_"))
     return e.Attempt > 1 ? "Task reassigned" : "Task assigned";
-  return e.Event === "assigned_round_robin" && e.Attempt > 1
-    ? "Task reassigned"
-    : (labels[e.Event] ?? e.Event.replaceAll("_", " "));
+  return labels[e.Event] ?? e.Event.replaceAll("_", " ");
 }
 export const healthy = (w: Worker) => ["idle", "running"].includes(w.State);
 export const name = (w: Worker) => "worker-" + w.ID.slice(0, 4).toLowerCase();

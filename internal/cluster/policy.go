@@ -41,6 +41,9 @@ func (s *Server) pick(j *Job, now time.Time) (*node, scheduler.Decision) {
 	candidates := make([]scheduler.Candidate, len(s.nodes))
 	for i, w := range s.nodes {
 		c := scheduler.Candidate{ID: w.ID, Free: w.free(), Capacity: int(w.Capacity), Weight: int(w.Weight)}
+		if j.Kind != "" && !w.multi {
+			c.Free = 0
+		}
 		if stat := w.speed[j.Kind]; stat.n >= 3 {
 			c.Rate = stat.rate
 		}
@@ -58,7 +61,7 @@ func (s *Server) pick(j *Job, now time.Time) (*node, scheduler.Decision) {
 	return s.nodes[idx], d
 }
 func (w *node) observe(j *Job, p *Part, ns uint64) {
-	if ns == 0 || j.Demonstration {
+	if ns == 0 || j.Demonstration || j.Visual || j.fault {
 		return
 	}
 	if w.speed == nil {

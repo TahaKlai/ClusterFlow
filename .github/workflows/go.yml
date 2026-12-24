@@ -36,6 +36,14 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: mkdir -p bin && go build -o bin/ ./cmd/...
+      - name: Validate measured dataset and regenerate tables
+        run: |
+          node scripts/report.mjs
+          git diff --exit-code -- benchmarks
+      - name: Smoke-test isolated scheduling experiments
+        run: |
+          ./bin/study -workers 2 -cases small -reps 2 > "$RUNNER_TEMP/smoke.json"
+          node -e "const rows=require(process.env.RUNNER_TEMP+'/smoke.json');if(rows.length!==10||!rows.every(r=>r.JobsSec>0))process.exit(1)"
       - run: npm --prefix frontend ci
       - run: npm --prefix frontend run lint
       - run: npm --prefix frontend run build

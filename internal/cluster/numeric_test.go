@@ -33,6 +33,39 @@ func TestDistributedKernels(t *testing.T) {
 		go ServeWorker(ctx, pb.NewCoordinatorClient(conn), id)
 	}
 	waitCount(t, s, 2)
+	// A result hold makes simultaneous running slots observable even on fast hosts.
+	render, err := s.Launch(Request{Spec: workloads.Spec{Kind: "mandelbrot", N: 64, Iterations: 32}, Parts: 16, Visual: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		s.mu.Lock()
+		started := 0
+		for _, p := range render.Parts {
+			if p.Started && p.State == Running {
+				started++
+			}
+		}
+		s.mu.Unlock()
+		if started == 6 {
+			break
+		}
+		if ctx.Err() != nil {
+			t.Fatal("expected six live assignments across two workers")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if !s.Cancel(render.ID) {
+		t.Fatal("render cancellation failed")
+	}
+	for _, w := range s.Workers() {
+		if w.State != Idle || len(w.Tasks) != 0 {
+			t.Fatal(w)
+		}
+	}
+	if !s.Configure("weighted", "alpha", 2, 4) || s.Configure("weighted", "beta", 4, 1) {
+		t.Fatal("runtime limits")
+	}
 	for _, kind := range []string{"matrix", "pi", "integrate", "sort", "mandelbrot"} {
 		j, e := s.Launch(Request{Spec: workloads.Spec{Kind: kind, N: 128, Seed: 42, Iterations: 80}, Parts: 16})
 		if e != nil {
