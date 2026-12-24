@@ -28,7 +28,30 @@ Standalone coordinators require distinct CF_API_TOKEN and CF_WORKER_TOKEN values
 | CF_RETRIES | 3 | Additional attempts per partition, 0–10 |
 | CF_QUEUE | 128 | Active jobs including running work, 1–512 |
 
-Durations accept 20–600000 ms. Keep expiry comfortably above heartbeat interval. The synchronous POST /squares route retains a five-second wait and requires enough idle workers. Use /jobs for recovery experiments. Both accept 1 ≤ parts ≤ min(n,32) and n ≤ 2000000. The cluster supports 32 single-slot workers.
+Durations accept 20–600000 ms. Keep expiry comfortably above heartbeat interval. The synchronous POST /squares route retains a five-second wait and requires enough free slots. Use /jobs for recovery experiments. Both accept 1 ≤ parts ≤ min(n,32) and n ≤ 2000000. The cluster supports up to 32 workers with 1–8 slots each. Standalone CF_CAPACITY defaults to 1, dashboard workers to 2. CF_WEIGHT defaults to capacity and accepts 1–16.
+
+## Workloads and scheduling
+
+Use the existing authenticated POST /jobs route. The optional priority parameter accepts 0–5. The seed defaults to 42 and accepts an unsigned 32-bit integer.
+
+| kind | n | parts | Additional parameters |
+|---|---|---|---|
+| omitted | 1–2,000,000 | 1–32 | Sum of squares |
+| matrix | 1–192 | 1–32 rows or row groups | seed |
+| pi | 1–2,000,000 | 1–32 | seed |
+| integrate | 1–2,000,000 | 1–32 | Fixed-point midpoint rule |
+| sort | 1–32,768 | 1–32 | seed |
+| mandelbrot | 64–512 in multiples of 4 | exactly 16 | iterations 8–255, visual=1 enables result holds |
+
+Use GET /history?id=ID to retrieve stored partial output. Matrix and sorted-run data use base64-encoded little-endian uint32 values. Fractal tiles use one byte per pixel. POST /demonstrations/{id}/interrupt also supports a paced render's first tile while an alternative worker is available and the target stream holds no unrelated work.
+
+POST /strategy?mode=weighted accepts round_robin, weighted, least_loaded, resource or priority. Add worker, capacity and weight together to change one worker's allocation. The active mode is published as Strategy in metrics. Registration overrides reset on reconnect. Inspect Jobs[].History[].Decision for placement explanations.
+
+## Isolated experiments
+
+POST /studies?workers=4&profile=varied&scenario=mixed&mode=all&reps=5 starts one isolated experiment at a time. Workers range from 1 to 8 and repetitions from 2 to 8. Profiles are equal or varied. Select a single mode or all. Scenarios include small, large, mixed, uneven, priority, failure, squares, matrix, pi, integrate, sort and mandelbrot. Failure needs two or more workers. Dashboard experiments time out after four minutes. Build coordinator and worker in the same directory. Worker addresses use an ephemeral loopback port. SQLite retains study results separately from jobs.
+
+GET /studies returns current progress and up to 12 recent reports. DELETE /studies cancels the running experiment. GET /study-data serves the committed JSON data when present. These routes require existing browser session or bearer authentication.
 
 ## Dashboard mode
 

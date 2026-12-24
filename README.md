@@ -6,7 +6,29 @@
 ![Go](https://img.shields.io/badge/Go-1.27.5-007d9c)
 ![Transport](https://img.shields.io/badge/gRPC-Protobuf-254765)
 
-How can a caller check that a distributed computation produced the right answer? ClusterFlow divides an integer range among independent Go processes, collects partial sums over TCP and checks each one against an analytical reference. SQLite preserves progress across coordinator restarts.
+ClusterFlow distributes numerical jobs across independent Go worker processes. A React console shows slot utilization, placement decisions and heartbeat recovery. SQLite preserves assignment history and accepted partitions across coordinator restarts.
+
+## Watch distributed rendering
+
+![A verified 512-pixel Mandelbrot image computed by three workers](docs/images/mandelbrot.jpg)
+
+Start the console below. Open **Workload Laboratory**, choose **Mandelbrot renderer** and run the workload. Every square is computed by a worker. The colored labels show which worker returned each tile. Enable pacing and confirm **Interrupt tile 1** during the eight-second window to disconnect that worker's stream. A retry mark identifies recomputed tiles. Disable pacing when comparing render times. [View a recovered image](docs/images/tile-recovery.jpg).
+
+## Scheduling research
+
+Compare Round Robin, smooth Weighted Round Robin, Least Loaded and Resource-Aware placement in **Scheduling Strategies**. Priority mode orders jobs with aging and uses Least Loaded placement. **Research Laboratory** launches a separate local pool, supports cancellation and exports CSV or JSON. The published dataset contains 955 timed batches of 24 verified jobs across 41 conditions on a single laptop.
+
+| Four workers, five slots | Lowest distributed median | Serial batch | Distributed batch |
+|---|---|---:|---:|
+| Uniform matrix products | Round Robin | 261.60 ms | 76.44 ms |
+| Mixed kernels | Least Loaded | 83.77 ms | 28.60 ms |
+| Uneven matrix dimensions | Weighted Round Robin | 113.70 ms | 35.46 ms |
+
+For small tasks with one worker, sequential execution was faster. In the priority comparison on five slots, mean urgent-job latency fell from 9.66 to 2.79 ms at the median across runs, with a 1 ms increase in batch completion time. Near-ties and changes in ranking make a single default winner hard to justify.
+
+[Study and reproduction commands](BENCHMARKS.md) · [All conditions](benchmarks/conditions.md) · [Scheduling controls](docs/images/scheduling.jpg) · [Research Laboratory](docs/images/research.jpg)
+
+![Measured throughput, latency distribution and utilization](docs/images/scaling.jpg)
 
 ## Live dashboard
 
@@ -45,7 +67,7 @@ React and TypeScript render the console. React Flow displays assignments and res
 
 ### Browser checks
 
-With ports 50551 and 50880 free and Chrome installed, run the following in PowerShell from the root. Tests launch isolated clusters with temporary databases. Set CF_SCREENSHOTS to 1 only when refreshing the five captures.
+With ports 50551 and 50880 free and Chrome installed, run the following in PowerShell from the root. Tests launch isolated clusters with temporary databases. Set CF_SCREENSHOTS to 1 to refresh the original console screenshots or CF_PHASE6 to 1 for the research and rendering captures.
 
 ```powershell
 npm --prefix frontend ci
@@ -66,7 +88,7 @@ cd ClusterFlow
 ./scripts/demo.ps1 -KeepRunning
 ```
 
-The script builds two executables, starts one coordinator and three workers, compares their process IDs with the registry and checks the sum of squares from 1 through 2,000,000. Expect **2666668666667000000** and **Verified = true**. Press Enter to stop those four processes. Omit `-KeepRunning` for a one-shot check.
+The script builds the project executables, starts one coordinator and three workers, compares their process IDs with the registry and checks the sum of squares from 1 through 2,000,000. Expect **2666668666667000000** and **Verified = true**. Press Enter to stop those four processes. Omit `-KeepRunning` for a one-shot check.
 
 ## Failure demonstrations
 
@@ -89,7 +111,7 @@ Invoke-RestMethod -Headers $headers http://127.0.0.1:50880/workers
 Invoke-RestMethod -Headers $headers -Method Post 'http://127.0.0.1:50880/squares?n=10001&parts=3'
 ```
 
-GET /workers returns ID, PID, capacity and busy state. POST /squares accepts an empty body with 1 ≤ parts ≤ min(n, 32) and n ≤ 2,000,000. Responses include inclusive ranges and integer sums in completion order. Preserve 64-bit integers when parsing JSON. Invalid inputs return 400, insufficient slots 503, broken assignments 502 and deadline expiry 504.
+GET /workers returns ID, PID, capacity and busy state. POST /squares accepts an empty body with 1 ≤ parts ≤ min(n, 32) and n ≤ 2,000,000. Responses include inclusive ranges and integer sums in partition order. Preserve 64-bit integers when parsing JSON. Invalid inputs return 400, insufficient slots 503, broken assignments 502 and deadline expiry 504.
 
 ## Design
 
@@ -101,7 +123,7 @@ flowchart LR
     C <-->|gRPC stream| D[Worker C]
 ```
 
-Go provides lightweight concurrent stream handlers. Protobuf makes registration and results explicit. Round robin scans at most W workers per request and skips busy slots. It suits equal-capacity workers but ignores differences in processor speed.
+Go provides lightweight concurrent stream handlers. Protobuf makes registration and results explicit. Round robin scans at most W workers per placement and skips workers without a free slot. It suits equal-capacity workers but ignores differences in processor speed.
 
 Both listeners bind to IPv4 loopback. Workers and API clients authenticate separately over plaintext local connections. Read the [API and configuration guide](API.md) for asynchronous jobs, history and WebSocket events. Keep ports 50551 and 50880 private. See [architecture](ARCHITECTURE.md), [measurements](BENCHMARKS.md) and [roadmap](ROADMAP.md).
 
