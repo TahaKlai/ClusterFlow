@@ -1,0 +1,27 @@
+syntax = "proto3";
+package clusterflow;
+option go_package = "github.com/TahaKlai/ClusterFlow/proto;pb";
+
+service Coordinator {
+  rpc Join(stream Event) returns (stream Task);
+}
+message Registration {
+  string id = 1;
+  uint32 capacity = 2;
+  int64 pid = 3;
+}
+message Result {
+  uint64 id = 1;
+  uint64 sum = 2;
+}
+message Event {
+  oneof body {
+    Registration hello = 1;
+    Result result = 2;
+  }
+}
+message Task {
+  uint64 id = 1;
+  uint64 first = 2;
+  uint64 last = 3;
+}

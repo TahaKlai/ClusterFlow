@@ -1,0 +1,8 @@
+.tools/
+bin/
+.env*
+*.db*
+*.log
+coverage.out
+node_modules/
+dist/
