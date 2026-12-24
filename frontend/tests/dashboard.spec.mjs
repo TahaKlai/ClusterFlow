@@ -200,3 +200,95 @@ test("pairing and submission components reject invalid inputs", async ({
     rmdirSync(dir);
   }
 });
+test("placement, tile recovery, research and exports", async ({ page }) => {
+  const dir = mkdtempSync(join(tmpdir(), "cf-research-")),
+    db = join(dir, "test.db");
+  const cluster = await start(db);
+  const nav = (name) => page.getByRole("link", { name, exact: true }).click();
+  const snap = async (name) => {
+    if (process.env.CF_PHASE6) {
+      await page.waitForTimeout(900);
+      await page.screenshot({
+        path: "../docs/images/" + name + ".jpg",
+        quality: 91,
+      });
+    }
+  };
+  const errors = [];
+  page.on("pageerror", (e) => {
+    console.log(e.message);
+    errors.push(e.message);
+  });
+  try {
+    await page.goto(url);
+    await page.locator("input[name=code]").fill(cluster.code);
+    await page.keyboard.press("Enter");
+    await nav("Scheduling Strategies");
+    await page
+      .locator(".choices button")
+      .filter({ hasText: "Resource-Aware" })
+      .click();
+    await expect(page.locator(".choices [aria-pressed=true]")).toContainText(
+      "Resource-Aware",
+    );
+    await page.locator(".slotrow input[name=weight]").first().fill("4");
+    await page.locator(".slotrow button").first().click();
+    await expect(page.getByRole("status")).toBeVisible();
+    await nav("Workload Laboratory");
+    await page.locator("select[name=kind]").selectOption("mandelbrot");
+    await page.getByRole("button", { name: "Run workload" }).click();
+    await expect(page.getByText(/complete · /)).toBeVisible();
+    page.once("dialog", (d) => d.accept());
+    await page.getByRole("button", { name: "Interrupt tile 1" }).click();
+    await expect(page.getByText("16 complete · 0 remaining")).toBeVisible({
+      timeout: 20000,
+    });
+    await expect(page.getByText(/Verified ·/)).toBeVisible();
+    await expect(page.getByText("Task reassigned").first()).toBeVisible();
+    await expect
+      .poll(() =>
+        page
+          .locator("canvas")
+          .evaluate(
+            (el) => el.getContext("2d").getImageData(99, 99, 1, 1).data[3],
+          ),
+      )
+      .toBe(255);
+    await snap("mandelbrot");
+    await nav("Scheduling Strategies");
+    await expect(page.locator("tbody")).toContainText("Resource-Aware");
+    await snap("scheduling");
+    await nav("Research Laboratory");
+    await expect(page.locator("tbody tr")).toHaveCount(5);
+    await snap("research");
+    await page.locator("[name=scenario]").selectOption("small");
+    await page.locator("[name=workers]").selectOption("2");
+    await page.locator("[name=reps]").fill("2");
+    await page.getByRole("button", { name: "Run study" }).click();
+    await expect(page.getByText(/completed · 10\/10/)).toBeVisible({
+      timeout: 30000,
+    });
+    for (const name of ["CSV", "JSON"]) {
+      const dl = page.waitForEvent("download");
+      await page.getByRole("button", { name }).click();
+      expect((await dl).suggestedFilename()).toContain(name.toLowerCase());
+    }
+    await page.locator("[name=scenario]").selectOption("failure");
+    await page.getByRole("button", { name: "Run study" }).click();
+    await page.getByRole("button", { name: "Cancel experiment" }).click();
+    await expect(page.getByText(/canceled ·/)).toBeVisible({ timeout: 15000 });
+    expect(errors).toEqual([]);
+  } finally {
+    await page.close();
+    cluster.stop();
+    await Promise.all(
+      cluster.children.map((c) =>
+        c.exitCode !== null || c.signalCode
+          ? null
+          : new Promise((r) => c.once("exit", r)),
+      ),
+    );
+    unlinkSync(db);
+    rmdirSync(dir);
+  }
+});

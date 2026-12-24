@@ -1,3 +1,4 @@
+import { Render, kernels } from "./fractal";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -27,7 +28,10 @@ import {
 import { Topology } from "./topology";
 type Open = (id: string) => void;
 type Inspect = (w: Worker) => void;
-export function Form({ open }: { open: Open }) {
+export function Form({ open, lab = false }: { open: Open; lab?: boolean }) {
+  const [kind, choose] = useState("");
+  const fractal = kind === "mandelbrot";
+  const [, unit, limit, description] = kernels[kind];
   const [error, set] = useState(""),
     [busy, wait] = useState(false);
   return (
@@ -44,7 +48,10 @@ export function Form({ open }: { open: Open }) {
           set("");
           try {
             const j = await api<{ ID: string }>(
-              "jobs?n=" + f.get("n") + "&parts=" + f.get("parts"),
+              "jobs?" +
+                new URLSearchParams(
+                  [...f].map(([k, v]) => [k, String(v)]),
+                ).toString(),
               "POST",
             );
             open(j.ID);
@@ -57,37 +64,95 @@ export function Form({ open }: { open: Open }) {
       >
         <label>
           Workload
-          <select>
-            <option>Sum of squares</option>
+          <select
+            name="kind"
+            value={kind}
+            onChange={(e) => choose(e.target.value)}
+          >
+            {Object.entries(kernels).map(([id, k]) => (
+              <option key={id} value={id}>
+                {k[0]}
+              </option>
+            ))}
           </select>
         </label>
         <label>
-          Upper bound · 1 – 2,000,000
+          {unit} · max {limit.toLocaleString()}
           <input
+            key={kind}
             required
-            type="number"
             name="n"
-            min="1"
-            max="2000000"
-            defaultValue="2000000"
-          />
-        </label>
-        <label>
-          Partitions · 1 – 32
-          <input
-            required
             type="number"
-            name="parts"
-            min="1"
-            max="32"
-            defaultValue="3"
+            min={fractal ? 64 : 1}
+            step={fractal ? 4 : 1}
+            max={limit}
+            defaultValue={limit}
           />
         </label>
-        <p>
-          Each worker sums i² over a disjoint range. The coordinator adds the
-          partial sums and verifies the result against n(n + 1)(2n + 1) / 6.
-          Partitions cannot exceed n.
-        </p>
+        <div className="duo">
+          <label>
+            Partitions
+            <input
+              key={kind}
+              name="parts"
+              type="number"
+              required
+              min="1"
+              max="32"
+              readOnly={fractal}
+              defaultValue={fractal ? 16 : 3}
+            />
+          </label>
+          <label>
+            Priority · 0–5
+            <input
+              name="priority"
+              type="number"
+              min="0"
+              max="5"
+              defaultValue="0"
+              required
+            />
+          </label>
+        </div>
+        {["matrix", "sort", "pi"].includes(kind) && (
+          <label>
+            Seed
+            <input
+              type="number"
+              name="seed"
+              min="0"
+              max="4294967295"
+              defaultValue={42}
+              required
+            />
+          </label>
+        )}
+        {fractal && (
+          <>
+            <label>
+              Iterations · 8–255
+              <input
+                type="number"
+                name="iterations"
+                defaultValue={180}
+                min={8}
+                max={255}
+                required
+              />
+            </label>
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                name="visual"
+                value="1"
+                defaultChecked={lab}
+              />
+              Pace tile results for recovery demo
+            </label>
+          </>
+        )}
+        <p>{description} Partitions cannot exceed input size.</p>
         {error && <p role="alert">{error}</p>}
         <button disabled={busy} className="primary">
           <Play />
@@ -127,7 +192,15 @@ export function Timeline({ j }: { j: Job }) {
     </section>
   );
 }
-export function JobDetail({ id, data }: { id: string; data: Data }) {
+export function JobDetail({
+  id,
+  data,
+  embedded = false,
+}: {
+  id: string;
+  data: Data;
+  embedded?: boolean;
+}) {
   const [err, set] = useState("");
   const recent = data.jobs.find((j) => j.ID === id);
   const q = useQuery({
@@ -142,7 +215,8 @@ export function JobDetail({ id, data }: { id: string; data: Data }) {
     );
   return (
     <>
-      <h3>Job {j.ID}</h3>
+      <h3 className="px-4">Job {j.ID}</h3>
+      {!embedded && j.Kind === "mandelbrot" && <Render job={j} />}
       <div className="line">
         <span className={"pill " + j.State}>{j.State}</span>
         {active(j) ? (
@@ -160,12 +234,14 @@ export function JobDetail({ id, data }: { id: string; data: Data }) {
       </div>
       {err && <p role="alert">{err}</p>}
       <p>
-        Σ squares through {j.N.toLocaleString()} · {j.Parts.length} partitions
+        {j.Kind || "Σ squares"} · {j.N.toLocaleString()} · {j.Parts.length}{" "}
+        partitions
       </p>
       {j.Verified && (
         <div className="result">
           <CheckCircle2 />
-          Verified sum <b>{j.SumDecimal}</b>
+          {j.Kind ? "Verified" : "Verified sum"}{" "}
+          <b>{j.Result || j.SumDecimal}</b>
         </div>
       )}
       {j.Parts.map((p) => (
@@ -285,7 +361,9 @@ export function JobTable({
                 <td>
                   <button>{short(j.ID)}</button>
                 </td>
-                <td>Σ squares · {j.N.toLocaleString()}</td>
+                <td>
+                  {j.Kind || "Σ squares"} · {j.N.toLocaleString()}
+                </td>
                 <td>
                   {j.Parts.filter((p) => p.State === "completed").length}/
                   {j.Parts.length}
@@ -358,7 +436,7 @@ export function WorkerDetail({
           (a) =>
             a.Task === e.Task &&
             a.Attempt === e.Attempt &&
-            a.Event === "assigned_round_robin",
+            a.Event.startsWith("assigned_"),
         )!.At,
       ),
   );
@@ -368,8 +446,8 @@ export function WorkerDetail({
       <p>{w.ID}</p>
       {Object.entries({
         Health: w.State,
-        "Free slots": healthy(w) && !w.Busy ? 1 : 0,
-        "Current task": w.Busy ? "#" + w.Task : "—",
+        "Free slots": healthy(w) ? w.Capacity - w.Tasks.length : 0,
+        "Current task": w.Busy ? "#" + w.Tasks.join(", #") : "—",
         Registered: new Date(w.Registered).toLocaleString(),
         "Last heartbeat": clock(w.LastSeen),
         "Accepted tasks": success.length,
@@ -459,12 +537,12 @@ export function Workers({ data, inspect }: { data: Data; inspect: Inspect }) {
             </h2>
             <div className="line">
               Active assignment{" "}
-              <strong>{w.Busy ? "#" + w.Task : "None"}</strong>
+              <strong>{w.Busy ? "#" + w.Tasks.join(", #") : "None"}</strong>
             </div>
             <div className="line">
               Slots in use{" "}
               <strong>
-                {w.Busy ? 1 : 0}/{w.Capacity}
+                {w.Tasks.length}/{w.Capacity}
               </strong>
             </div>
             <div className="line">
@@ -498,7 +576,7 @@ export function Recovery({
   const start = time("injected_disconnect"),
     expired = time("heartbeat_expired"),
     retry = j?.History.find(
-      (e) => e.Event === "assigned_round_robin" && e.Attempt === 2,
+      (e) => e.Event.startsWith("assigned_") && e.Attempt === 2,
     )?.At;
   const diff = (a?: string, b?: string) =>
     a && b ? ms(b) - ms(a) + " ms" : "—";
@@ -587,7 +665,8 @@ export function Recovery({
           {j?.Verified && (
             <button className="result" onClick={() => open(j.ID)}>
               <CheckCircle2 />
-              Verified sum <b>{j.SumDecimal}</b>
+              {j.Kind ? "Verified" : "Verified sum"}{" "}
+              <b>{j.Result || j.SumDecimal}</b>
             </button>
           )}
         </div>

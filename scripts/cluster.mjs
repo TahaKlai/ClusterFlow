@@ -43,7 +43,8 @@ export async function start(db = "bin/dashboard.db") {
   }
   process.once("exit", stop);
   launch("coordinator", { CF_DB: db, CF_API_TOKEN: api, CF_PAIR: code });
-  for (let i = 0; i < 3; i++) launch("worker", {});
+  for (let i = 0; i < 3; i++)
+    launch("worker", { CF_CAPACITY: process.env.CF_CAPACITY || "2" });
   for (let i = 0; i < 100; i++) {
     await new Promise((r) => setTimeout(r, 150));
     if (children.some((c) => c.exitCode !== null || c.killed)) break;

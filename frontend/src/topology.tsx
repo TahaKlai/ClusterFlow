@@ -36,8 +36,12 @@ function Machine({ data }: NodeProps) {
         <small>
           {w ? (
             <>
-              {w.Busy && up ? "Task #" + w.Task : w.State} ·{" "}
-              {w.Busy && up ? 1 : 0}/{w.Capacity} slots
+              {w.Busy && up
+                ? w.Tasks.length > 1
+                  ? w.Tasks.length + " active"
+                  : "Task #" + w.Task
+                : w.State}{" "}
+              · {w.Busy && up ? w.Tasks.length : 0}/{w.Capacity} slots
             </>
           ) : (
             <>
@@ -152,7 +156,7 @@ export function Topology({
       (e) =>
         e.Worker === w.ID && Date.parse(live!.At) - Date.parse(e.At) < 1250,
     );
-    const sent = recent.find((e) => e.Event === "assigned_round_robin");
+    const sent = recent.find((e) => e.Event.startsWith("assigned_"));
     return {
       id: w.ID,
       source: "root",

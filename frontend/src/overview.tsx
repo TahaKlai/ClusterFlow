@@ -158,7 +158,8 @@ export function Overview({
     },
   ];
   const total = Object.values(t).reduce((a, b) => a + b, 0);
-  const util = ok.filter((w) => w.Busy).length;
+  const util = ok.reduce((a, w) => a + w.Tasks.length, 0),
+    slots = ok.reduce((a, w) => a + w.Capacity, 0);
   return (
     <>
       <div className="kpis">
@@ -256,11 +257,11 @@ export function Overview({
             <div className="flex justify-between">
               Worker utilization{" "}
               <strong>
-                {util} / {ok.length} slots
+                {util} / {slots} slots
               </strong>
             </div>
             <div className="bar">
-              <i style={{ width: (util / ok.length) * 100 + "%" }} />
+              <i style={{ width: (util / Math.max(1, slots)) * 100 + "%" }} />
             </div>
           </div>
         </section>
@@ -274,7 +275,9 @@ export function Overview({
           {jobs.slice(0, 5).map((j: Job) => (
             <button className="line" key={j.ID} onClick={() => open(j.ID)}>
               {short(j.ID)}
-              <span>Σ squares · {j.N.toLocaleString()}</span>
+              <span>
+                {j.Kind || "Σ squares"} · {j.N.toLocaleString()}
+              </span>
               <span className={"pill " + j.State}>{j.State}</span>
             </button>
           ))}
@@ -302,7 +305,7 @@ export function Overview({
                 jobs
                   .flatMap((j) => j.History)
                   .filter(
-                    (e) => e.Attempt > 1 && e.Event === "assigned_round_robin",
+                    (e) => e.Attempt > 1 && e.Event.startsWith("assigned_"),
                   ).length
               }
             </strong>

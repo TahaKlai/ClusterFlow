@@ -1,3 +1,7 @@
+import { Research } from "./research";
+import { Policies } from "./policies";
+import { Render } from "./fractal";
+import { ChartNoAxesCombined, SlidersHorizontal } from "lucide-react";
 import { Component, useState, useEffect, useRef, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -44,6 +48,8 @@ const pages = [
   ["tasks", "Task Manager", Layers],
   ["laboratory", "Workload Laboratory", FlaskConical],
   ["recovery", "Fault Tolerance", ShieldCheck],
+  ["scheduling", "Scheduling Strategies", SlidersHorizontal],
+  ["research", "Research Laboratory", ChartNoAxesCombined],
   ["history", "Execution History", History],
   ["settings", "System Settings", Settings],
 ] as const;
@@ -121,6 +127,10 @@ function Console() {
     document.title = title + " · ClusterFlow";
   }, [title]);
   const m = data.live;
+  const [focus, focusOn] = useState("");
+  const experiment =
+    data.jobs.find((j) => j.ID === focus) ??
+    data.jobs.find((j) => j.Kind === "mandelbrot");
   return (
     <div
       className={
@@ -135,9 +145,15 @@ function Console() {
         <nav>
           {pages.map(([key, text, Icon], i) => (
             <div key={key}>
-              {[0, 3, 6].includes(i) && (
+              {[0, 3, 6, 8].includes(i) && (
                 <small>
-                  {i === 0 ? "Cluster" : i === 3 ? "Operations" : "System"}
+                  {i === 0
+                    ? "Cluster"
+                    : i === 3
+                      ? "Operations"
+                      : i === 6
+                        ? "Research"
+                        : "System"}
                 </small>
               )}
               <NavLink to={"/" + key} title={text}>
@@ -241,10 +257,27 @@ function Console() {
             <Workers data={data} inspect={inspect} />
           ) : path === "tasks" || path === "history" ? (
             <JobTable data={data} open={open} history={path === "history"} />
+          ) : path === "scheduling" ? (
+            <Policies data={data} />
+          ) : path === "research" ? (
+            <Research />
           ) : path === "laboratory" ? (
-            <div className="pair">
-              <Form open={open} />
-              <Feed data={data} open={open} />
+            <div className="lab">
+              <Form lab open={(id) => focusOn(id)} />
+              <div className="stack">
+                {experiment ? (
+                  <>
+                    {experiment.Kind === "mandelbrot" && (
+                      <Render job={experiment} />
+                    )}
+                    <section className="panel">
+                      <JobDetail id={experiment.ID} data={data} embedded />
+                    </section>
+                  </>
+                ) : (
+                  <Feed data={data} open={open} />
+                )}
+              </div>
             </div>
           ) : path === "recovery" ? (
             <Recovery data={data} inspect={inspect} open={open} />

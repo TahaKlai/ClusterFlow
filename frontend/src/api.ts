@@ -8,6 +8,9 @@ export type Worker = {
   LastSeen: string;
   Registered: string;
   Capacity: number;
+  MaxCapacity: number;
+  Weight: number;
+  Tasks: number[];
   Busy: boolean;
 };
 export type Log = {
@@ -16,10 +19,19 @@ export type Log = {
   Attempt: number;
   Worker: string;
   Event: string;
+  Decision?: {
+    Strategy: string;
+    Free: number;
+    Score: number;
+    Reason: string;
+    Priority: number;
+    OverheadNS: number;
+  };
 };
 export type Part = {
   Task: number;
   First: number;
+  Data?: string;
   Last: number;
   Worker: string;
   Attempt: number;
@@ -33,6 +45,13 @@ export type Job = {
   Deadline: string;
   History: Log[];
   N: number;
+  Kind: string;
+  Priority: number;
+  Visual: boolean;
+  Iterations: number;
+  SequentialNS: number;
+  DistributedNS: number;
+  Result: string;
   Parts: Part[];
   Verified: boolean;
   SumDecimal: string;
@@ -42,6 +61,7 @@ export type Activity = Log & { Job: string; Sequence: number };
 export type Metrics = {
   At: string;
   Started: string;
+  Strategy: string;
   Throughput: number[];
   Sequence: number;
   Rejected: number;
@@ -180,6 +200,8 @@ export const labels: Record<string, string> = {
   coordinator_restart: "Coordinator restarted",
 };
 export function label(e: Log) {
+  if (e.Event.startsWith("assigned_"))
+    return e.Attempt > 1 ? "Task reassigned" : "Task assigned";
   return e.Event === "assigned_round_robin" && e.Attempt > 1
     ? "Task reassigned"
     : (labels[e.Event] ?? e.Event.replaceAll("_", " "));
