@@ -73,9 +73,20 @@ func Work(ctx context.Context, c pb.CoordinatorClient, id string, heartbeat time
 						return
 					}
 					sum = v
-					if i == 0 && passes > 1 {
+					if i == 0 && (passes > 1 || t.Demonstration) {
 						select {
 						case replies <- &pb.Event{Body: &pb.Event_Started{Started: t.Id}}:
+							if t.Demonstration {
+								hold := time.Second
+								if t.Attempt == 1 {
+									hold = 20 * time.Second
+								}
+								select {
+								case <-session.Done():
+									return
+								case <-time.After(hold):
+								}
+							}
 						case <-session.Done():
 							return
 						}

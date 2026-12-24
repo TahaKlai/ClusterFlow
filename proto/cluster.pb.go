@@ -277,6 +277,7 @@ type Task struct {
 	First         uint64                 `protobuf:"varint,2,opt,name=first,proto3" json:"first,omitempty"`
 	Last          uint64                 `protobuf:"varint,3,opt,name=last,proto3" json:"last,omitempty"`
 	Attempt       uint32                 `protobuf:"varint,4,opt,name=attempt,proto3" json:"attempt,omitempty"`
+	Demonstration bool                   `protobuf:"varint,5,opt,name=demonstration,proto3" json:"demonstration,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -339,6 +340,13 @@ func (x *Task) GetAttempt() uint32 {
 	return 0
 }
 
+func (x *Task) GetDemonstration() bool {
+	if x != nil {
+		return x.Demonstration
+	}
+	return false
+}
+
 var File_proto_cluster_proto protoreflect.FileDescriptor
 
 const file_proto_cluster_proto_rawDesc = "" +
@@ -358,12 +366,13 @@ const file_proto_cluster_proto_rawDesc = "" +
 	"\theartbeat\x18\x03 \x01(\bH\x00R\theartbeat\x12\x1a\n" +
 	"\astarted\x18\x04 \x01(\x04H\x00R\astarted\x12\x1a\n" +
 	"\aleaving\x18\x05 \x01(\bH\x00R\aleavingB\x06\n" +
-	"\x04body\"Z\n" +
+	"\x04body\"\x80\x01\n" +
 	"\x04Task\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x14\n" +
 	"\x05first\x18\x02 \x01(\x04R\x05first\x12\x12\n" +
 	"\x04last\x18\x03 \x01(\x04R\x04last\x12\x18\n" +
-	"\aattempt\x18\x04 \x01(\rR\aattempt2@\n" +
+	"\aattempt\x18\x04 \x01(\rR\aattempt\x12$\n" +
+	"\rdemonstration\x18\x05 \x01(\bR\rdemonstration2@\n" +
 	"\vCoordinator\x121\n" +
 	"\x04Join\x12\x12.clusterflow.Event\x1a\x11.clusterflow.Task(\x010\x01B*Z(github.com/TahaKlai/ClusterFlow/proto;pbb\x06proto3"
 

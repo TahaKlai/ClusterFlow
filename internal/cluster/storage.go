@@ -123,6 +123,7 @@ type Event struct {
 	Record
 }
 type Metrics struct {
+	Started            time.Time
 	Workers            []Worker
 	Jobs, Tasks        map[State]int
 	Rejected, Sequence uint64
@@ -133,7 +134,7 @@ type Metrics struct {
 func (s *Server) Metrics(after uint64) Metrics {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	m := Metrics{Workers: s.workers(), Jobs: map[State]int{}, Tasks: map[State]int{}, Rejected: s.rejected, Sequence: s.version, At: time.Now()}
+	m := Metrics{Started: s.started, Workers: s.workers(), Jobs: map[State]int{}, Tasks: map[State]int{}, Rejected: s.rejected, Sequence: s.version, At: time.Now()}
 	for _, j := range s.jobs {
 		m.Jobs[j.State]++
 		for _, p := range j.Parts {

@@ -19,7 +19,8 @@ import (
 
 func routes(s *cluster.Server, db *cluster.Store, token string) http.Handler {
 	mux := http.NewServeMux()
-	live(mux, s, db, token)
+	paired := dashboard(mux, s, os.Getenv("CF_PAIR"))
+	live(mux, s, db, token, paired)
 	mux.HandleFunc("GET /jobs", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write(s.Snapshot())
@@ -87,11 +88,13 @@ func routes(s *cluster.Server, db *cluster.Store, token string) http.Handler {
 			http.Error(w, "request too large", 413)
 			return
 		}
-		if r.URL.Path != "/health" && r.URL.Path != "/ready" && r.URL.Path != "/events" && !equal(r.Header.Get("Authorization"), "Bearer "+token) {
+		if !public(r) && !paired(r) && !equal(r.Header.Get("Authorization"), "Bearer "+token) {
 			http.Error(w, "unauthorized", 401)
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
 		mux.ServeHTTP(w, r)
 	})
 }

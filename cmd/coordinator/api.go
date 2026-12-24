@@ -18,7 +18,7 @@ func writeJSON(w http.ResponseWriter, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 func equal(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
-func live(mux *http.ServeMux, s *cluster.Server, db *cluster.Store, token string) {
+func live(mux *http.ServeMux, s *cluster.Server, db *cluster.Store, token string, paired func(*http.Request) bool) {
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, map[string]bool{"alive": true}) })
 	mux.HandleFunc("GET /ready", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
@@ -67,12 +67,14 @@ func live(mux *http.ServeMux, s *cluster.Server, db *cluster.Store, token string
 		}
 		defer c.CloseNow()
 		c.SetReadLimit(512)
-		auth, cancel := context.WithTimeout(r.Context(), 3*time.Second)
-		kind, b, err := c.Read(auth)
-		cancel()
-		if err != nil || kind != websocket.MessageText || !equal(string(b), token) {
-			c.Close(websocket.StatusPolicyViolation, "credentials required")
-			return
+		if !paired(r) {
+			auth, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+			kind, b, err := c.Read(auth)
+			cancel()
+			if err != nil || kind != websocket.MessageText || !equal(string(b), token) {
+				c.Close(websocket.StatusPolicyViolation, "credentials required")
+				return
+			}
 		}
 		ctx := c.CloseRead(r.Context())
 		timer := time.NewTicker(250 * time.Millisecond)

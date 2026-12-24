@@ -42,20 +42,22 @@ func DefaultConfig() Config {
 }
 
 type Worker struct {
-	ID       string
-	PID      int64
-	Capacity uint32
-	Busy     bool
-	State    State
-	LastSeen time.Time
-	Task     uint64
+	ID         string
+	PID        int64
+	Capacity   uint32
+	Busy       bool
+	State      State
+	Registered time.Time
+	LastSeen   time.Time
+	Task       uint64
 }
 type node struct {
 	Worker
-	inbox chan *pb.Task
-	stop  chan struct{}
-	part  *Part
-	job   *Job
+	inbox     chan *pb.Task
+	interrupt chan struct{}
+	stop      chan struct{}
+	part      *Part
+	job       *Job
 }
 type Record struct {
 	At            time.Time
@@ -83,6 +85,7 @@ type Job struct {
 	ID                string
 	N                 uint64
 	State             State
+	Demonstration     bool
 	Created, Deadline time.Time
 	History           []Record
 	done              chan struct{}
@@ -98,11 +101,12 @@ type Server struct {
 	save               func(*Job) error
 	recent             []Event
 	version            uint64
+	started            time.Time
 	Token              string
 }
 
 func New(ctx context.Context, c Config) *Server {
-	s := &Server{cfg: c}
+	s := &Server{cfg: c, started: time.Now()}
 	go func() {
 		ticker := time.NewTicker(20 * time.Millisecond)
 		defer ticker.Stop()
@@ -135,7 +139,7 @@ func (s *Server) workers() []Worker {
 var ErrBusy = errors.New("insufficient slots or queue full")
 var ErrInput = errors.New("require 1 <= parts <= min(n,32), n <= 2000000")
 
-func (s *Server) submit(n, count uint64, immediate bool) (*Job, error) {
+func (s *Server) submit(n, count uint64, immediate bool, demo ...bool) (*Job, error) {
 	if count == 0 || count > 32 || n < count || n > workloads.MaxN {
 		return nil, ErrInput
 	}
@@ -152,11 +156,15 @@ func (s *Server) submit(n, count uint64, immediate bool) (*Job, error) {
 			idle++
 		}
 	}
+	demonstration := len(demo) > 0 && demo[0]
+	if demonstration && (idle < 2 || active != 0) {
+		return nil, ErrBusy
+	}
 	if active >= s.cfg.Limit || immediate && idle < int(count) {
 		return nil, ErrBusy
 	}
 	now := time.Now()
-	j := &Job{ID: rand.Text(), N: n, State: Queued, Created: now, Deadline: now.Add(s.cfg.Timeout), done: make(chan struct{})}
+	j := &Job{Demonstration: demonstration, ID: rand.Text(), N: n, State: Queued, Created: now, Deadline: now.Add(s.cfg.Timeout), done: make(chan struct{})}
 	for i := range count {
 		s.sequence++
 		j.Parts = append(j.Parts, Part{Task: s.sequence, First: i*n/count + 1, Last: (i + 1) * n / count, State: Queued})
@@ -331,7 +339,7 @@ func (s *Server) tick(now time.Time) {
 				p.Attempt++
 				p.Until = now.Add(s.cfg.Lease)
 				s.record(j, p, "assigned_round_robin")
-				w.inbox <- &pb.Task{Id: p.Task, First: p.First, Last: p.Last, Attempt: p.Attempt}
+				w.inbox <- &pb.Task{Demonstration: j.Demonstration, Id: p.Task, First: p.First, Last: p.Last, Attempt: p.Attempt}
 				break
 			}
 		}

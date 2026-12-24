@@ -26,7 +26,7 @@ func (s *Server) register(h *pb.Registration) (*node, error) {
 	if len(s.nodes) >= 32 {
 		return nil, status.Error(codes.ResourceExhausted, "cluster full")
 	}
-	w := &node{Worker: Worker{ID: h.Id, PID: h.Pid, Capacity: 1, State: Idle, LastSeen: time.Now()}, inbox: make(chan *pb.Task, 1), stop: make(chan struct{})}
+	w := &node{Worker: Worker{Registered: time.Now(), ID: h.Id, PID: h.Pid, Capacity: 1, State: Idle, LastSeen: time.Now()}, inbox: make(chan *pb.Task, 1), interrupt: make(chan struct{}), stop: make(chan struct{})}
 	s.nodes = append(s.nodes, w)
 	slog.Info("joined", "worker", w.ID, "pid", w.PID)
 	return w, nil
@@ -34,7 +34,7 @@ func (s *Server) register(h *pb.Registration) (*node, error) {
 func (s *Server) receive(w *node, e *pb.Event) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if w.State == Offline {
+	if w.State == Offline || w.State == Suspect {
 		return
 	}
 	if time.Since(w.LastSeen) >= s.cfg.Expiry {
@@ -94,6 +94,8 @@ func (s *Server) Join(stream grpc.BidiStreamingServer[pb.Event, pb.Task]) error 
 	}()
 	for {
 		select {
+		case <-w.interrupt:
+			return status.Error(codes.Unavailable, "controlled interruption")
 		case <-w.stop:
 			return nil
 		case <-stream.Context().Done():

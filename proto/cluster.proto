@@ -29,5 +29,5 @@ message Task {
   uint64 first = 2;
   uint64 last = 3;
   uint32 attempt = 4;
+  bool demonstration = 5;
 }
-
