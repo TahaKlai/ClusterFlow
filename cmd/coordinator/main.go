@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/TahaKlai/ClusterFlow/internal/cluster"
+	"github.com/TahaKlai/ClusterFlow/internal/workloads"
 	pb "github.com/TahaKlai/ClusterFlow/proto"
 	"google.golang.org/grpc"
 	"log/slog"
@@ -28,7 +29,23 @@ func routes(s *cluster.Server, db *cluster.Store, token string) http.Handler {
 	mux.HandleFunc("POST /jobs", func(w http.ResponseWriter, r *http.Request) {
 		n, _ := strconv.ParseUint(r.URL.Query().Get("n"), 10, 64)
 		parts, _ := strconv.ParseUint(r.URL.Query().Get("parts"), 10, 64)
-		id, err := s.Submit(n, parts)
+		q := r.URL.Query()
+		parse := func(key string, def int) int {
+			if !q.Has(key) {
+				return def
+			}
+			v, e := strconv.ParseUint(q.Get(key), 10, 32)
+			if e != nil {
+				return -1
+			}
+			return int(v)
+		}
+		priority, it, seed := parse("priority", 0), parse("iterations", 128), parse("seed", 42)
+		if seed < 0 || it < 0 {
+			http.Error(w, "invalid parameters", 400)
+			return
+		}
+		j, err := s.Launch(cluster.Request{Spec: workloads.Spec{Kind: q.Get("kind"), N: n, Iterations: uint32(it), Seed: uint32(seed)}, Priority: priority, Parts: parts})
 		if err != nil {
 			code := 400
 			if errors.Is(err, cluster.ErrBusy) {
@@ -39,7 +56,7 @@ func routes(s *cluster.Server, db *cluster.Store, token string) http.Handler {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(202)
-		json.NewEncoder(w).Encode(map[string]string{"ID": id})
+		json.NewEncoder(w).Encode(map[string]string{"ID": j.ID})
 	})
 	mux.HandleFunc("DELETE /jobs/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if !s.Cancel(r.PathValue("id")) {
@@ -127,7 +144,7 @@ func run() error {
 	if err := s.Restore(db); err != nil {
 		return err
 	}
-	g := grpc.NewServer(grpc.MaxRecvMsgSize(1024))
+	g := grpc.NewServer(grpc.MaxRecvMsgSize(256 << 10))
 	pb.RegisterCoordinatorServer(g, s)
 	defer g.Stop()
 	api := &http.Server{Addr: "127.0.0.1:50880", Handler: routes(s, db, token), ReadTimeout: 3 * time.Second, WriteTimeout: 7 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 4096}

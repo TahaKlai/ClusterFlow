@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"github.com/TahaKlai/ClusterFlow/internal/clock"
 	"github.com/TahaKlai/ClusterFlow/internal/scheduler"
 	"log/slog"
 	"os"
@@ -66,6 +67,7 @@ type node struct {
 	job       *Job
 }
 type Record struct {
+	Tick          int64               `json:"-"`
 	Decision      *scheduler.Decision `json:",omitempty"`
 	At            time.Time
 	Task          uint64
@@ -73,6 +75,7 @@ type Record struct {
 	Worker, Event string
 }
 type Part struct {
+	Data                   []byte `json:",omitempty"`
 	decision               *scheduler.Decision
 	Worker                 string
 	PID                    int64
@@ -89,8 +92,14 @@ type Report struct {
 	SumDecimal string
 }
 type Job struct {
-	Kind     string
-	Priority int
+	fault                       bool
+	Kind                        string
+	Priority                    int
+	Seed, Iterations            uint32
+	Result                      string
+	SequentialNS, DistributedNS int64
+	expected                    *workloads.Value
+	stopCheck                   context.CancelFunc
 	Report
 	ID                string
 	N                 uint64
@@ -101,6 +110,8 @@ type Job struct {
 	done              chan struct{}
 }
 type Server struct {
+	paused bool
+	Quiet  bool
 	pb.UnimplementedCoordinatorServer
 	mu                 sync.Mutex
 	cfg                Config
@@ -151,7 +162,11 @@ var ErrBusy = errors.New("insufficient slots or queue full")
 var ErrInput = errors.New("require 1 <= parts <= min(n,32), n <= 2000000")
 
 func (s *Server) submit(n, count uint64, immediate bool, demo ...bool) (*Job, error) {
-	if count == 0 || count > 32 || n < count || n > workloads.MaxN {
+	return s.enqueue(Request{Spec: workloads.Spec{N: n}, Parts: count}, immediate, len(demo) > 0 && demo[0])
+}
+func (s *Server) enqueue(req Request, immediate, demonstration bool) (*Job, error) {
+	n, count := req.Units(), req.Parts
+	if !req.Valid() || req.Priority < 0 || req.Priority > 5 || count == 0 || count > 32 || n < count || req.Kind == "mandelbrot" && count != 16 {
 		return nil, ErrInput
 	}
 	s.mu.Lock()
@@ -168,7 +183,7 @@ func (s *Server) submit(n, count uint64, immediate bool, demo ...bool) (*Job, er
 			idle++
 		}
 	}
-	demonstration := len(demo) > 0 && demo[0]
+
 	if demonstration && (idle < 2 || active != 0) {
 		return nil, ErrBusy
 	}
@@ -176,14 +191,16 @@ func (s *Server) submit(n, count uint64, immediate bool, demo ...bool) (*Job, er
 		return nil, ErrBusy
 	}
 	now := time.Now()
-	j := &Job{Demonstration: demonstration, ID: rand.Text(), N: n, State: Queued, Created: now, Deadline: now.Add(s.cfg.Timeout), done: make(chan struct{})}
+	j := &Job{fault: req.Fault, Demonstration: demonstration, ID: rand.Text(), N: req.N, Kind: req.Kind, Priority: req.Priority, Iterations: req.Iterations, Seed: req.Seed, expected: req.Expected, State: Queued, Created: now, Deadline: now.Add(s.cfg.Timeout), done: make(chan struct{})}
 	for i := range count {
 		s.sequence++
 		j.Parts = append(j.Parts, Part{Task: s.sequence, First: i*n/count + 1, Last: (i + 1) * n / count, State: Queued})
 	}
 	s.jobs = append(s.jobs, j)
 	s.record(j, nil, "submitted")
-	s.tick(now)
+	if !s.paused {
+		s.tick(now)
+	}
 	return j, nil
 }
 func (s *Server) Submit(n, count uint64) (string, error) {
@@ -229,14 +246,23 @@ func (s *Server) Cancel(id string) bool {
 func (s *Server) Snapshot() []byte {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	jobs := make([]*Job, len(s.jobs))
+	for i, src := range s.jobs {
+		j := *src
+		j.Parts = append([]Part(nil), src.Parts...)
+		for k := range j.Parts {
+			j.Parts[k].Data = nil
+		}
+		jobs[i] = &j
+	}
 	b, _ := json.Marshal(struct {
 		Jobs     []*Job
 		Rejected uint64
-	}{s.jobs, s.rejected})
+	}{jobs, s.rejected})
 	return b
 }
 func (s *Server) record(j *Job, p *Part, event string) {
-	r := Record{At: time.Now(), Event: event}
+	r := Record{Tick: clock.Now(), At: time.Now(), Event: event}
 	if p != nil {
 		r.Task = p.Task
 		r.Worker = p.Worker
@@ -257,7 +283,9 @@ func (s *Server) record(j *Job, p *Part, event string) {
 	if len(s.recent) > 128 {
 		s.recent = s.recent[1:]
 	}
-	slog.Info(event, "job", j.ID, "task", r.Task, "worker", r.Worker, "attempt", r.Attempt)
+	if !s.Quiet {
+		slog.Info(event, "job", j.ID, "task", r.Task, "worker", r.Worker, "attempt", r.Attempt)
+	}
 	if s.save != nil {
 		if err := s.save(j); err != nil {
 			slog.Error("durability failure; stopping coordinator", "error", err)
@@ -266,6 +294,9 @@ func (s *Server) record(j *Job, p *Part, event string) {
 	}
 }
 func (s *Server) finish(j *Job, state State) {
+	if j.stopCheck != nil {
+		j.stopCheck()
+	}
 	j.State = state
 	for i := range j.Parts {
 		p := &j.Parts[i]
@@ -349,6 +380,9 @@ func (s *Server) tick(now time.Time) {
 	}
 	clear(s.jobs[len(keep):])
 	s.jobs = keep
+	if s.paused {
+		return
+	}
 	order := s.jobs
 	if s.policy.Name() == scheduler.Priority {
 		order = append([]*Job(nil), s.jobs...)
@@ -380,7 +414,7 @@ func (s *Server) tick(now time.Time) {
 			p.Attempt++
 			p.Until = now.Add(s.cfg.Lease)
 			s.record(j, p, "assigned_round_robin")
-			w.inbox <- &pb.Task{Demonstration: j.Demonstration, Id: p.Task, First: p.First, Last: p.Last, Attempt: p.Attempt}
+			w.inbox <- &pb.Task{Kind: j.Kind, Size: j.N, Seed: j.Seed, Iterations: j.Iterations, Demonstration: j.Demonstration || j.fault && p.Attempt == 1, Id: p.Task, First: p.First, Last: p.Last, Attempt: p.Attempt}
 		}
 	}
 }
@@ -392,7 +426,7 @@ func (s *Server) accept(w *node, r *pb.Result) bool {
 		s.rejected++
 		return false
 	}
-	if r.Sum != workloads.Reference(p.Last)-workloads.Reference(p.First-1) {
+	if len(r.Data) != j.spec().Length(p.Last-p.First+1) || j.Kind == "" && r.Sum != workloads.Reference(p.Last)-workloads.Reference(p.First-1) {
 		s.rejected++
 		s.expire(w, "invalid_result")
 		return false
@@ -401,6 +435,7 @@ func (s *Server) accept(w *node, r *pb.Result) bool {
 	delete(w.slots, r.Id)
 	w.refresh()
 	p.State = Completed
+	p.Data = r.Data
 	p.Sum = r.Sum
 	j.Sum += r.Sum
 	j.SumDecimal = strconv.FormatUint(j.Sum, 10)
@@ -410,7 +445,6 @@ func (s *Server) accept(w *node, r *pb.Result) bool {
 			return true
 		}
 	}
-	j.Verified = j.Sum == workloads.Reference(j.N)
-	s.finish(j, Completed)
+	s.verify(j)
 	return true
 }

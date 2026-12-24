@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"fmt"
 
 	"github.com/TahaKlai/ClusterFlow/internal/cluster"
 	pb "github.com/TahaKlai/ClusterFlow/proto"
@@ -27,7 +28,8 @@ func main() {
 	}
 	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+token)
 	id := rand.Text()
-	conn, err := grpc.NewClient("127.0.0.1:50551", grpc.WithTransportCredentials(insecure.NewCredentials()))
+	port := cluster.Setting("WORKER_PORT", 50551, 1024, 65535)
+	conn, err := grpc.NewClient(fmt.Sprintf("127.0.0.1:%d", port), grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		slog.Error("connect", "error", err)
 		os.Exit(1)

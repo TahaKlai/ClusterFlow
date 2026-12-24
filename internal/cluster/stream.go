@@ -47,12 +47,19 @@ func (s *Server) receive(w *node, e *pb.Event) {
 	case e.GetLeaving():
 		s.expire(w, "graceful_exit")
 	case e.GetResult() != nil:
-		s.accept(w, e.GetResult())
+		if s.accept(w, e.GetResult()) {
+			s.tick(time.Now())
+		}
 	case e.GetStarted() != 0:
 		a, ok := w.slots[e.GetStarted()]
 		if ok && !a.p.Started {
 			a.p.Started = true
 			s.record(a.j, a.p, "computing")
+			if a.j.fault && a.p.Attempt == 1 {
+				s.record(a.j, a.p, "injected_disconnect")
+				w.State = Suspect
+				close(w.interrupt)
+			}
 		}
 	}
 }

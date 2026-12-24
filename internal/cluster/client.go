@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"context"
+	"github.com/TahaKlai/ClusterFlow/internal/clock"
 	"github.com/TahaKlai/ClusterFlow/internal/workloads"
 	pb "github.com/TahaKlai/ClusterFlow/proto"
 	"os"
@@ -79,10 +80,14 @@ func Work(ctx context.Context, c pb.CoordinatorClient, id string, heartbeat time
 			running[t.Id] = slot{t.Attempt, stop, done}
 			go func(session context.Context) {
 				defer close(done)
-				start := time.Now()
-				var sum uint64
+				start := clock.Now()
+				var value workloads.Value
+				spec := workloads.Spec{N: t.Size, Kind: t.Kind, Iterations: t.Iterations, Seed: t.Seed}
+				if spec.N == 0 {
+					spec.N = t.Last
+				}
 				for i := range passes {
-					v, e := workloads.Squares(session, t.First, t.Last)
+					v, e := spec.Compute(session, t.First, t.Last)
 					if e != nil {
 						if session.Err() != nil {
 							return
@@ -93,7 +98,7 @@ func Work(ctx context.Context, c pb.CoordinatorClient, id string, heartbeat time
 						}
 						return
 					}
-					sum = v
+					value = v
 					if i == 0 && (passes > 1 || t.Demonstration) {
 						select {
 						case replies <- &pb.Event{Body: &pb.Event_Started{Started: t.Id}}:
@@ -114,7 +119,7 @@ func Work(ctx context.Context, c pb.CoordinatorClient, id string, heartbeat time
 					}
 				}
 				select {
-				case replies <- &pb.Event{Body: &pb.Event_Result{Result: &pb.Result{Id: t.Id, Attempt: t.Attempt, Sum: sum, ComputeNs: uint64(time.Since(start))}}}:
+				case replies <- &pb.Event{Body: &pb.Event_Result{Result: &pb.Result{Id: t.Id, Attempt: t.Attempt, Sum: value.Sum, Data: value.Data, ComputeNs: uint64(clock.Now() - start)}}}:
 				case <-session.Done():
 				}
 			}(taskCtx)

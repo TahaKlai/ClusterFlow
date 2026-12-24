@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"github.com/TahaKlai/ClusterFlow/internal/workloads"
+
 	_ "github.com/ncruces/go-sqlite3/driver"
 	"time"
 )
@@ -109,8 +109,7 @@ func (s *Server) Restore(db *Store) error {
 			}
 		}
 		if !j.State.terminal() && complete {
-			j.Verified = j.Sum == workloads.Reference(j.N)
-			s.finish(j, Completed)
+			s.verify(j)
 		}
 	}
 	s.tick(time.Now())

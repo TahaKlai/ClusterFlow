@@ -1,6 +1,7 @@
 package cluster
 
 import (
+	"github.com/TahaKlai/ClusterFlow/internal/clock"
 	"github.com/TahaKlai/ClusterFlow/internal/scheduler"
 	"time"
 )
@@ -36,7 +37,7 @@ func (s *Server) Configure(mode, id string, capacity, weight int) bool {
 	return true
 }
 func (s *Server) pick(j *Job, now time.Time) (*node, scheduler.Decision) {
-	start := time.Now()
+	start := clock.Now()
 	candidates := make([]scheduler.Candidate, len(s.nodes))
 	for i, w := range s.nodes {
 		c := scheduler.Candidate{ID: w.ID, Free: w.free(), Capacity: int(w.Capacity), Weight: int(w.Weight)}
@@ -53,7 +54,7 @@ func (s *Server) pick(j *Job, now time.Time) (*node, scheduler.Decision) {
 	if d.Strategy == scheduler.Priority {
 		d.Priority = scheduler.Age(j.Priority, j.Created, now)
 	}
-	d.OverheadNS = time.Since(start).Nanoseconds()
+	d.OverheadNS = (clock.Now() - start)
 	return s.nodes[idx], d
 }
 func (w *node) observe(j *Job, p *Part, ns uint64) {
