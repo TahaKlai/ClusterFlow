@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 
 	_ "github.com/ncruces/go-sqlite3/driver"
 	"time"
@@ -20,7 +21,19 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	_, err = db.Exec("CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, state TEXT NOT NULL, data BLOB NOT NULL)")
+	var version int
+	err = db.QueryRow("PRAGMA user_version").Scan(&version)
+	if err == nil && version > 1 {
+		err = errors.New("unsupported history schema")
+	}
+	if err == nil && version == 0 {
+		_, err = db.Exec(`BEGIN;
+ CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, state TEXT NOT NULL, data BLOB NOT NULL);
+ CREATE TABLE IF NOT EXISTS studies (data BLOB NOT NULL);
+ CREATE INDEX IF NOT EXISTS jobs_state ON jobs(state);
+ PRAGMA user_version=1;
+ COMMIT;`)
+	}
 	if err != nil {
 		db.Close()
 		return nil, err
@@ -36,7 +49,20 @@ func (db *Store) put(j *Job) error {
 	return err
 }
 func (db *Store) History(ctx context.Context, state, id string, offset int) ([]json.RawMessage, error) {
-	rows, err := db.QueryContext(ctx, "SELECT data FROM jobs WHERE (?='' OR state=?) AND (?='' OR id=?) ORDER BY rowid DESC LIMIT 25 OFFSET ?", state, state, id, id, offset)
+	return db.Search(ctx, state, id, offset, "", "")
+}
+func (db *Store) Search(ctx context.Context, state, id string, offset int, term, order string) ([]json.RawMessage, error) {
+	sort := "rowid DESC"
+	switch order {
+	case "Oldest":
+		sort = "rowid ASC"
+	case "Largest":
+		sort = "json_extract(CAST(data AS TEXT),'$.N') DESC,rowid DESC"
+	}
+	rows, err := db.QueryContext(ctx, `SELECT data FROM jobs WHERE (?1='' OR state=?1) AND (?2='' OR id=?2)
+ AND (?3='' OR instr(lower(id),lower(?3)) OR EXISTS(
+ SELECT 1 FROM json_each(CAST(jobs.data AS TEXT),'$.Parts') p WHERE instr(lower(p.value->>'Worker'),lower(?3)) OR instr(p.value->>'Task',?3)))
+ ORDER BY `+sort+" LIMIT 25 OFFSET ?4", state, id, term, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -175,4 +201,35 @@ func (s *Server) Metrics(after uint64) Metrics {
 		}
 	}
 	return m
+}
+func (db *Store) Size(ctx context.Context) (int64, error) {
+	var size int64
+	err := db.QueryRowContext(ctx, "SELECT page_count * page_size FROM pragma_page_count,pragma_page_size").Scan(&size)
+	return size, err
+}
+
+// Prune orders terminal jobs by submission. Never touch experiments or active jobs.
+func (s *Server) Prune(db *Store, keep int) (int64, error) {
+	if keep < 0 {
+		return 0, ErrInput
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	res, err := db.Exec(`DELETE FROM jobs WHERE rowid IN (SELECT rowid FROM jobs WHERE state IN ('completed','dead_letter','timed_out','canceled') ORDER BY rowid DESC LIMIT -1 OFFSET ?)`, keep)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	if n > 0 {
+		for i := len(s.jobs) - 1; i >= 0; i-- {
+			if s.jobs[i].State.terminal() {
+				if keep > 0 {
+					keep--
+					continue
+				}
+				s.jobs = append(s.jobs[:i], s.jobs[i+1:]...)
+			}
+		}
+	}
+	return n, err
 }

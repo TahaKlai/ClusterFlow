@@ -38,6 +38,32 @@ func live(mux *http.ServeMux, s *cluster.Server, db *cluster.Store, token string
 		writeJSON(w, map[string]bool{"ready": true})
 	})
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, s.Metrics(0)) })
+	mux.HandleFunc("GET /storage", func(w http.ResponseWriter, r *http.Request) {
+		n, e := db.Size(r.Context())
+		if e != nil {
+			w.WriteHeader(503)
+			return
+		}
+		writeJSON(w, map[string]int64{"bytes": n})
+	})
+	mux.HandleFunc("DELETE /history", func(w http.ResponseWriter, r *http.Request) {
+		if !equal(r.Header.Get("Authorization"), "Bearer "+token) {
+			w.WriteHeader(403)
+			return
+		}
+		q := r.URL.Query()
+		keep, e := strconv.ParseUint(q.Get("keep"), 10, 31)
+		if e != nil || q.Get("confirm") != "prune" {
+			w.WriteHeader(400)
+			return
+		}
+		n, e := s.Prune(db, int(keep))
+		if e != nil {
+			w.WriteHeader(503)
+			return
+		}
+		writeJSON(w, map[string]int64{"deleted": n})
+	})
 	mux.HandleFunc("GET /history", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		offset, err := strconv.ParseUint(q.Get("offset"), 10, 31)
@@ -45,7 +71,13 @@ func live(mux *http.ServeMux, s *cluster.Server, db *cluster.Store, token string
 			http.Error(w, "invalid offset", 400)
 			return
 		}
-		rows, err := db.History(r.Context(), q.Get("state"), q.Get("id"), int(offset))
+		if len(q.Get("search")) > 128 {
+			w.WriteHeader(400)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer cancel()
+		rows, err := db.Search(ctx, q.Get("state"), q.Get("id"), int(offset), q.Get("search"), q.Get("order"))
 		if err != nil {
 			http.Error(w, "storage unavailable", 503)
 			return
@@ -77,7 +109,8 @@ func live(mux *http.ServeMux, s *cluster.Server, db *cluster.Store, token string
 		}
 		defer c.CloseNow()
 		c.SetReadLimit(512)
-		if !paired(r) {
+		browser := paired(r)
+		if !browser {
 			auth, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 			kind, b, err := c.Read(auth)
 			cancel()
@@ -91,6 +124,10 @@ func live(mux *http.ServeMux, s *cluster.Server, db *cluster.Store, token string
 		defer timer.Stop()
 		var seq uint64
 		for {
+			if browser && !paired(r) {
+				c.Close(websocket.StatusPolicyViolation, "session expired")
+				return
+			}
 			m := s.Metrics(seq)
 			seq = m.Sequence
 			write, stop := context.WithTimeout(ctx, 2*time.Second)

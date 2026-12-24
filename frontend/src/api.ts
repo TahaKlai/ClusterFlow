@@ -117,7 +117,11 @@ export function useCluster() {
       delay = 500,
       old: Metrics | undefined;
     function open() {
-      socket = new WebSocket("ws://" + location.host + "/events");
+      socket = new WebSocket(
+        (location.protocol === "https:" ? "wss://" : "ws://") +
+          location.host +
+          "/events",
+      );
       let first = true;
       socket.onmessage = (e) => {
         const m = JSON.parse(e.data) as Metrics;
@@ -157,7 +161,12 @@ export function useCluster() {
         state("Connected");
         delay = 500;
       };
-      socket.onclose = () => {
+      socket.onclose = (event) => {
+        if (!stopped && event.code === 1008) {
+          cache.clear();
+          location.reload();
+          return;
+        }
         if (stopped) return;
         state("Reconnecting");
         cache.invalidateQueries({ queryKey: ["jobs"] });

@@ -8,7 +8,7 @@ import (
 	"github.com/TahaKlai/ClusterFlow/internal/clock"
 	"github.com/TahaKlai/ClusterFlow/internal/scheduler"
 	"log/slog"
-	"os"
+
 	"sort"
 	"strconv"
 	"sync"
@@ -120,6 +120,7 @@ type Server struct {
 	policy             scheduler.Policy
 	jobs               []*Job
 	sequence, rejected uint64
+	failure            chan struct{}
 	save               func(*Job) error
 	recent             []Event
 	version            uint64
@@ -129,7 +130,7 @@ type Server struct {
 }
 
 func New(ctx context.Context, c Config) *Server {
-	s := &Server{cfg: c, started: time.Now()}
+	s := &Server{failure: make(chan struct{}), cfg: c, started: time.Now()}
 	go func() {
 		ticker := time.NewTicker(20 * time.Millisecond)
 		defer ticker.Stop()
@@ -205,6 +206,9 @@ func (s *Server) enqueue(req Request, immediate, demonstration bool) (*Job, erro
 	if !s.paused {
 		s.tick(now)
 	}
+	if s.Failed() {
+		return nil, ErrBusy
+	}
 	return j, nil
 }
 func (s *Server) Submit(n, count uint64) (string, error) {
@@ -226,7 +230,12 @@ func (s *Server) Run(ctx context.Context, n, count uint64) (Report, error) {
 	case <-ctx.Done():
 		s.Cancel(j.ID)
 		return Report{}, ctx.Err()
+	case <-s.failure:
+		return Report{}, ErrBusy
 	case <-j.done:
+		if s.Failed() {
+			return Report{}, ErrBusy
+		}
 		if j.State == TimedOut {
 			return Report{}, context.DeadlineExceeded
 		}
@@ -242,7 +251,7 @@ func (s *Server) Cancel(id string) bool {
 	for _, j := range s.jobs {
 		if j.ID == id && !j.State.terminal() {
 			s.finish(j, Canceled)
-			return true
+			return !s.Failed()
 		}
 	}
 	return false
@@ -287,10 +296,10 @@ func (s *Server) record(j *Job, p *Part, event string) {
 	if !s.Quiet {
 		slog.Info(event, "job", j.ID, "task", r.Task, "worker", r.Worker, "attempt", r.Attempt)
 	}
-	if s.save != nil {
+	if s.save != nil && !s.Failed() {
 		if err := s.save(j); err != nil {
 			slog.Error("durability failure; stopping coordinator", "error", err)
-			os.Exit(1)
+			close(s.failure)
 		}
 	}
 }
@@ -350,6 +359,9 @@ func (s *Server) expire(w *node, reason string) {
 	}
 }
 func (s *Server) tick(now time.Time) {
+	if s.Failed() {
+		return
+	}
 	for _, w := range append([]*node(nil), s.nodes...) {
 		if w.State == Offline {
 			continue
@@ -415,6 +427,9 @@ func (s *Server) tick(now time.Time) {
 			p.Attempt++
 			p.Until = now.Add(s.cfg.Lease)
 			s.record(j, p, "assigned_"+d.Strategy)
+			if s.Failed() {
+				return
+			}
 			w.inbox <- &pb.Task{Visual: j.Visual, Kind: j.Kind, Size: j.N, Seed: j.Seed, Iterations: j.Iterations, Demonstration: j.Demonstration || j.fault && p.Attempt == 1, Id: p.Task, First: p.First, Last: p.Last, Attempt: p.Attempt}
 		}
 	}
@@ -448,4 +463,13 @@ func (s *Server) accept(w *node, r *pb.Result) bool {
 	}
 	s.verify(j)
 	return true
+}
+func (s *Server) Failure() <-chan struct{} { return s.failure }
+func (s *Server) Failed() bool {
+	select {
+	case <-s.failure:
+		return true
+	default:
+		return false
+	}
 }

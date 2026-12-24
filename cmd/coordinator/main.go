@@ -8,6 +8,8 @@ import (
 	"github.com/TahaKlai/ClusterFlow/internal/workloads"
 	pb "github.com/TahaKlai/ClusterFlow/proto"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -98,7 +100,11 @@ func routes(s *cluster.Server, db *cluster.Store, token string) http.Handler {
 		json.NewEncoder(w).Encode(report)
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Host != "127.0.0.1:50880" || (r.Header.Get("Origin") != "" && r.Header.Get("Origin") != "http://127.0.0.1:50880") {
+		if s.Failed() {
+			w.WriteHeader(503)
+			return
+		}
+		if r.Host != "127.0.0.1:50880" || (r.Header.Get("Origin") != "" && r.Header.Get("Origin") != origin(r)) {
 			http.Error(w, "local CLI only", 403)
 			return
 		}
@@ -126,6 +132,9 @@ func main() {
 func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if os.Getenv("CF_MANAGED") == "1" {
+		go func() { io.Copy(io.Discard, os.Stdin); stop() }()
+	}
 	l, err := net.Listen("tcp", "127.0.0.1:50551")
 	if err != nil {
 		return err
@@ -145,19 +154,56 @@ func run() error {
 	if err := s.Restore(db); err != nil {
 		return err
 	}
-	g := grpc.NewServer(grpc.MaxRecvMsgSize(256 << 10))
+	var retention <-chan time.Time
+	keep := 0
+	if raw := os.Getenv("CF_HISTORY_KEEP"); raw != "" {
+		n, e := strconv.ParseUint(raw, 10, 31)
+		if e != nil {
+			return errors.New("invalid CF_HISTORY_KEEP")
+		}
+		keep = int(n)
+		timer := time.NewTicker(time.Minute)
+		defer timer.Stop()
+		retention = timer.C
+	}
+	cert, priv := os.Getenv("CF_TLS_CERT"), os.Getenv("CF_TLS_KEY")
+	opts := []grpc.ServerOption{grpc.MaxRecvMsgSize(256 << 10), grpc.MaxConcurrentStreams(32)}
+	if cert != "" || priv != "" {
+		creds, e := credentials.NewServerTLSFromFile(cert, priv)
+		if e != nil {
+			return e
+		}
+		opts = append(opts, grpc.Creds(creds))
+	}
+	g := grpc.NewServer(opts...)
 	pb.RegisterCoordinatorServer(g, s)
 	defer g.Stop()
 	api := &http.Server{Addr: "127.0.0.1:50880", Handler: routes(s, db, token), ReadTimeout: 3 * time.Second, WriteTimeout: 7 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 4096}
 	errs := make(chan error, 2)
 	go func() { errs <- g.Serve(l) }()
-	go func() { errs <- api.ListenAndServe() }()
-	select {
-	case err := <-errs:
-		return err
-	case <-ctx.Done():
-		shutdown, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-		defer cancel()
-		return api.Shutdown(shutdown)
+	go func() {
+		if cert != "" {
+			errs <- api.ListenAndServeTLS(cert, priv)
+			return
+		}
+		errs <- api.ListenAndServe()
+	}()
+	for {
+		select {
+		case <-retention:
+			if _, e := s.Prune(db, keep); e != nil {
+				slog.Error("history cleanup failed")
+			}
+		case <-s.Failure():
+			stop()
+			api.Close()
+			return errors.New("history write failed, check disk and restart")
+		case err := <-errs:
+			return err
+		case <-ctx.Done():
+			shutdown, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+			defer cancel()
+			return api.Shutdown(shutdown)
+		}
 	}
 }

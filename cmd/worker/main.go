@@ -9,6 +9,7 @@ import (
 	"github.com/TahaKlai/ClusterFlow/internal/cluster"
 	pb "github.com/TahaKlai/ClusterFlow/proto"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"log/slog"
@@ -22,7 +23,7 @@ func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if os.Getenv("CF_RESEARCH_CHILD") == "1" {
+	if os.Getenv("CF_MANAGED") == "1" || os.Getenv("CF_RESEARCH_CHILD") == "1" {
 		go func() { io.Copy(io.Discard, os.Stdin); stop() }()
 	}
 	token := os.Getenv("CF_WORKER_TOKEN")
@@ -33,7 +34,16 @@ func main() {
 	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+token)
 	id := rand.Text()
 	port := cluster.Setting("WORKER_PORT", 50551, 1024, 65535)
-	conn, err := grpc.NewClient(fmt.Sprintf("127.0.0.1:%d", port), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	var transport credentials.TransportCredentials = insecure.NewCredentials()
+	if ca := os.Getenv("CF_TLS_CA"); ca != "" && os.Getenv("CF_RESEARCH_CHILD") != "1" {
+		creds, e := credentials.NewClientTLSFromFile(ca, "127.0.0.1")
+		if e != nil {
+			slog.Error("invalid CF_TLS_CA")
+			os.Exit(1)
+		}
+		transport = creds
+	}
+	conn, err := grpc.NewClient(fmt.Sprintf("127.0.0.1:%d", port), grpc.WithTransportCredentials(transport))
 	if err != nil {
 		slog.Error("connect", "error", err)
 		os.Exit(1)

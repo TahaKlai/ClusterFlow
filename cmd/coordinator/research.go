@@ -27,9 +27,7 @@ func studies(mux *http.ServeMux, db *cluster.Store) {
 	var mu sync.Mutex
 	var current *experiment
 	var cancel context.CancelFunc
-	if _, err := db.Exec("CREATE TABLE IF NOT EXISTS studies (data BLOB NOT NULL)"); err != nil {
-		panic(err)
-	}
+
 	mux.HandleFunc("GET /studies", func(w http.ResponseWriter, r *http.Request) {
 		rows, e := db.QueryContext(r.Context(), "SELECT data FROM studies ORDER BY rowid DESC LIMIT 12")
 		if e != nil {

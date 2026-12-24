@@ -17,7 +17,8 @@ func dashboard(mux *http.ServeMux, s *cluster.Server, key string) func(*http.Req
 	}
 	mux.Handle("GET /", http.FileServer(http.Dir("frontend/dist")))
 	var mu sync.Mutex
-	var next time.Time
+	var next, expires time.Time
+	deadline := time.Now().Add(10 * time.Minute)
 	mux.HandleFunc("POST /pair", func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -26,11 +27,12 @@ func dashboard(mux *http.ServeMux, s *cluster.Server, key string) func(*http.Req
 			return
 		}
 		next = time.Now().Add(time.Second)
-		if !equal(r.Header.Get("X-Pair"), key) {
+		if !expires.IsZero() || time.Now().After(deadline) || !equal(r.Header.Get("X-Pair"), key) {
 			w.WriteHeader(401)
 			return
 		}
-		http.SetCookie(w, &http.Cookie{Name: "cf_session", Value: session, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+		expires = time.Now().Add(8 * time.Hour)
+		http.SetCookie(w, &http.Cookie{Name: "cf_session", Value: session, Path: "/", Secure: r.TLS != nil, Expires: expires, HttpOnly: true, SameSite: http.SameSiteStrictMode})
 		w.WriteHeader(204)
 	})
 	mux.HandleFunc("POST /demonstrations", func(w http.ResponseWriter, r *http.Request) {
@@ -49,11 +51,22 @@ func dashboard(mux *http.ServeMux, s *cluster.Server, key string) func(*http.Req
 		w.WriteHeader(204)
 	})
 	return func(r *http.Request) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		if !time.Now().Before(expires) {
+			return false
+		}
 		c, e := r.Cookie("cf_session")
-		return e == nil && equal(c.Value, session) && (r.Header.Get("X-ClusterFlow") == "dashboard" || r.URL.Path == "/events" && r.Header.Get("Origin") == "http://127.0.0.1:50880")
+		return e == nil && equal(c.Value, session) && (r.Header.Get("X-ClusterFlow") == "dashboard" || r.URL.Path == "/events" && r.Header.Get("Origin") == origin(r))
 	}
 }
 func public(r *http.Request) bool {
 	p := r.URL.Path
 	return p == "/health" || p == "/ready" || p == "/events" || len(os.Getenv("CF_PAIR")) >= 16 && (p == "/pair" || p == "/" || p == "/logo.svg" || strings.HasPrefix(p, "/assets/"))
+}
+func origin(r *http.Request) string {
+	if r.TLS != nil {
+		return "https://127.0.0.1:50880"
+	}
+	return "http://127.0.0.1:50880"
 }

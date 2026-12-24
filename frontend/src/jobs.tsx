@@ -270,22 +270,33 @@ export function JobTable({
     [page, move] = useState(0),
     [order, sort] = useState("Newest");
   const q = useQuery({
-    queryKey: ["history", page, state],
+    queryKey: ["history", page, state, search, order],
     queryFn: () =>
-      api<Job[]>("history?offset=" + page * 25 + "&state=" + state),
+      api<Job[]>(
+        "history?offset=" +
+          page * 25 +
+          "&state=" +
+          state +
+          "&order=" +
+          order +
+          "&search=" +
+          encodeURIComponent(search),
+      ),
     enabled: history,
   });
   const all = history ? (q.data ?? []) : data.jobs;
-  const list = all.filter(
-    (j) =>
-      (!state || j.State === state) &&
-      [j.ID, ...j.Parts.flatMap((p) => [p.Task, p.Worker])]
-        .join(" ")
-        .toLowerCase()
-        .includes(search.toLowerCase()),
-  );
-  if (order === "Oldest") list.reverse();
-  if (order === "Largest") list.sort((a, b) => b.N - a.N);
+  const list = history
+    ? all
+    : all.filter(
+        (j) =>
+          (!state || j.State === state) &&
+          [j.ID, ...j.Parts.flatMap((p) => [p.Task, p.Worker])]
+            .join(" ")
+            .toLowerCase()
+            .includes(search.toLowerCase()),
+      );
+  if (!history && order === "Oldest") list.reverse();
+  if (!history && order === "Largest") list.sort((a, b) => b.N - a.N);
   const rows = history ? list : list.slice(page * 10, page * 10 + 10);
   return (
     <section className="panel">
@@ -299,13 +310,11 @@ export function JobTable({
       <div className="tools">
         <input
           aria-label="Search jobs"
-          placeholder={
-            history ? "Search this page" : "Search job, task or worker"
-          }
+          placeholder={"Search job, task or worker"}
           value={search}
           onChange={(e) => {
             find(e.target.value);
-            if (!history) move(0);
+            move(0);
           }}
         />
         <select
@@ -320,6 +329,7 @@ export function JobTable({
           {[
             "queued",
             "running",
+            "backoff",
             "completed",
             "timed_out",
             "canceled",
@@ -331,7 +341,10 @@ export function JobTable({
         <select
           aria-label="Sort jobs"
           value={order}
-          onChange={(e) => sort(e.target.value)}
+          onChange={(e) => {
+            sort(e.target.value);
+            move(0);
+          }}
         >
           <option>Newest</option>
           <option>Oldest</option>

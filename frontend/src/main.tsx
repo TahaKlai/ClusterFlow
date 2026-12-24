@@ -85,7 +85,8 @@ function SignIn({ done }: { done: () => void }) {
         >
           <h3>Connect to your cluster</h3>
           <label>
-            Pairing code from the startup terminal
+            Pairing code from the startup terminal (single use, 10 minutes).
+            Restart for a new code.
             <input type="password" autoComplete="off" name="code" required />
           </label>
           {error && <p role="alert">{error}</p>}

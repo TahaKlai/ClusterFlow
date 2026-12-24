@@ -11,12 +11,28 @@ export async function start(db = "bin/dashboard.db") {
     worker = random(),
     api = random();
   const children = [];
+  let stopping;
   function stop() {
-    for (const c of children) if (c.exitCode === null && !c.killed) c.kill();
+    process.off("exit", stop);
+    return (stopping ??= Promise.all(
+      children.map(
+        (c) =>
+          new Promise((done) => {
+            if (!c.pid || c.exitCode !== null || c.signalCode) return done();
+            const fallback = setTimeout(() => c.kill(), 8500);
+            c.once("exit", () => {
+              clearTimeout(fallback);
+              done();
+            });
+            c.stdin.end();
+          }),
+      ),
+    ));
   }
   function launch(name, vars) {
     const env = {
       ...process.env,
+      CF_MANAGED: "1",
       CF_WORKER_TOKEN: worker,
       CF_LEASE_MS: "25000",
       CF_TIMEOUT_MS: "45000",
@@ -25,6 +41,10 @@ export async function start(db = "bin/dashboard.db") {
     };
     delete env.CF_API_TOKEN;
     delete env.CF_PAIR;
+    delete env.CF_TLS_CA;
+    delete env.CF_TLS_CERT;
+    delete env.CF_TLS_KEY;
+    if (name === "worker") delete env.CF_HISTORY_KEEP;
     const p = spawn(
       resolve(root, "bin", name + (process.platform === "win32" ? ".exe" : "")),
       [],
@@ -32,7 +52,7 @@ export async function start(db = "bin/dashboard.db") {
         cwd: root,
         env: { ...env, ...vars },
         windowsHide: true,
-        stdio: "ignore",
+        stdio: ["pipe", "ignore", "ignore"],
       },
     );
     children.push(p);
@@ -63,7 +83,7 @@ export async function start(db = "bin/dashboard.db") {
       }
     } catch {}
   }
-  stop();
+  await stop();
   throw Error(
     "Cluster failed to register. Check binaries, database and local ports 50551 / 50880.",
   );
@@ -82,13 +102,14 @@ if (
     code,
     "\nPress Ctrl+C or run ./scripts/stop.ps1 to stop.",
   );
-  function shutdown() {
-    stop();
-    process.exit();
+  async function shutdown() {
+    clearInterval(timer);
+    await stop();
+    process.exit(children.some((c) => c.exitCode !== 0) ? 1 : 0);
   }
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
-  setInterval(() => {
+  const timer = setInterval(() => {
     if (existsSync(marker) || children[0].exitCode !== null) shutdown();
   }, 300);
 }

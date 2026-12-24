@@ -72,3 +72,54 @@ func TestAPI(t *testing.T) {
 	}
 	check("GET", "/history?state=canceled", key, 200)
 }
+func TestSlowStreamsAndPairing(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	db, e := cluster.Open(":memory:")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer db.Close()
+	pair, key := rand.Text(), rand.Text()
+	t.Setenv("CF_PAIR", pair)
+	h := routes(cluster.New(ctx, cluster.DefaultConfig()), db, key)
+	for _, code := range []int{204, 401} {
+		r := httptest.NewRequest("POST", "http://127.0.0.1:50880/pair", nil)
+		r.Header.Set("X-Pair", pair)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != code {
+			t.Fatal(w.Code)
+		}
+		if code == 204 {
+			if len(w.Result().Cookies()) != 1 || w.Result().Cookies()[0].Expires.IsZero() {
+				t.Fatal("unbounded session")
+			}
+			time.Sleep(1050 * time.Millisecond)
+		}
+	}
+	ts := httptest.NewServer(h)
+	defer ts.Close()
+	for i := range 17 {
+		c, r, e := websocket.Dial(ctx, "ws"+ts.URL[4:]+"/events", &websocket.DialOptions{Host: "127.0.0.1:50880"})
+		if i == 16 {
+			if e == nil || r == nil || r.StatusCode != 429 {
+				t.Fatal("stream limit", e)
+			}
+			break
+		}
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer c.CloseNow()
+		if e = c.Write(ctx, websocket.MessageText, []byte(key)); e != nil {
+			t.Fatal(e)
+		}
+	}
+	time.Sleep(600 * time.Millisecond)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "http://127.0.0.1:50880/health", nil))
+	if w.Code != 200 {
+		t.Fatal(w.Code)
+	}
+}
