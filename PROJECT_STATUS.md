@@ -1,6 +1,16 @@
 # Project status
 
-## Phase 6 · Scheduling and research
+## v0.1.0 · Release qualification and portfolio
+
+The [qualification report](docs/QUALIFICATION.md) records a 21-job pilot, 594-job bounded run, write rejection, legacy upgrade, simultaneous failures and process restart. The measured kill-to-completion interval was 2,569 ms in the Windows process drill. The [candidate workflow](https://github.com/TahaKlai/ClusterFlow/actions/runs/51660255925) tests ZIPs from clean Windows and Linux checkouts. [Latest workflow results](https://github.com/TahaKlai/ClusterFlow/actions/workflows/go.yml) cover subsequent pushes.
+
+Use the [release page](https://github.com/TahaKlai/ClusterFlow/releases/tag/v0.1.0) for unsigned packages, checksums and a 73-second real dashboard demonstration. The [quick start](QUICKSTART.md), [operator guide](docs/OPERATIONS.md) and [interview guide](docs/INTERVIEW_GUIDE.md) cover installation, recovery and design trade-offs. Full-history queries now run in SQLite. Retention is opt-in and the launcher uses single-use pairing and expiring sessions.
+
+The original 955 measurement batches remain unchanged. See [paired timings](BENCHMARKS.md#checking-the-paired-rankings) for the eight-worker comparison. Shared hardware, five repetitions, in-memory scheduling studies, a single coordinator and plaintext launcher traffic limit what this release demonstrates.
+
+## Historical milestones
+
+### Phase 6 · Scheduling and research
 
 Published core changes include 4a37c74 (worker slots), 56c2ab9 (policies), 43dbf6d (workloads), dca0dfe (study runner), 0bc2400 (dashboard) and 119a01e (verification and reports). [GitHub Actions](https://github.com/TahaKlai/ClusterFlow/actions/runs/51657325726) passed Linux race testing, Go checks, data regeneration, an isolated study, the earlier recovery demos, TypeScript, lint, build and Chrome tests.
 
@@ -8,7 +18,7 @@ Run ./scripts/start.ps1 and pair at http://127.0.0.1:50880/. In Workload Laborat
 
 Local tests covered six simultaneous network assignments, independent leases and cancellation, multiple interrupted tasks, numerical verification, queue aging and placement. Three browser workflows passed including tile recovery, exact image verification, study cancellation and CSV/JSON downloads. Five Phase 6 screenshots are committed. No new package installation or Docker images. Workspace growth was approximately 32 MB including the study binary, reports, Git data and screenshots, excluding shared caches.
 
-See [BENCHMARKS.md](BENCHMARKS.md) for 955 timed batches, all 41 conditions and limitations. Results are single-host observations. Configured slot heterogeneity differs from physically independent machines. Normal dashboard timing includes persistence, whereas research timing isolates authenticated gRPC and in-memory scheduling. Phase 7 should qualify clean installations, long runs, storage growth, upgrades and release artifacts. No release or profile changes yet.
+See [BENCHMARKS.md](BENCHMARKS.md) for 955 timed batches, all 41 conditions and limitations. Results are single-host observations. Configured slot heterogeneity differs from physically independent machines. Normal dashboard timing includes persistence, whereas research timing isolates authenticated gRPC and in-memory scheduling.
 
 ## Phase 5 · React console
 

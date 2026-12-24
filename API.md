@@ -8,7 +8,7 @@ Use HTTP on 127.0.0.1:50880 with Authorization set to Bearer followed by a space
 | POST /jobs?n=2000000&parts=3 | 202 with ID or 429 when full |
 | GET /jobs | Active and recent jobs with attempt history and rejected result count |
 | DELETE /jobs/{id} | Cancel active job, 204 or 409 |
-| GET /history | SQLite history, newest submissions first, 25 per page. Optional id, state and offset |
+| GET /history | SQLite history, newest submissions first, 25 per page. Optional id, state, search, order and offset |
 | GET /history?state=dead_letter | Exhausted jobs and failure records |
 | GET /workers | Current worker IDs, PIDs, state, assigned task and last heartbeat |
 | GET /metrics | Worker registry, job and partition counts and recent events |
@@ -55,8 +55,22 @@ GET /studies returns current progress and up to 12 recent reports. DELETE /studi
 
 ## Dashboard mode
 
-The launcher enables static hosting and local pairing with CF_PAIR, a random startup value independent of the worker and API credentials. POST /pair uses X-Pair and issues an HttpOnly SameSite Strict session cookie scoped to this coordinator lifetime. Pairing attempts are limited to one per second. Browser REST calls require X-ClusterFlow set to dashboard and the session cookie. A paired WebSocket requires the exact local origin. Do not share the pairing code. Only use the console on a trusted local machine.
+The launcher enables static hosting and local pairing with CF_PAIR, a random startup value independent of the worker and API credentials. POST /pair uses X-Pair and issues an HttpOnly SameSite Strict session cookie valid for eight hours at most, invalidated on restart. Pairing attempts are limited to one per second. Browser REST calls require X-ClusterFlow set to dashboard and the session cookie. A paired WebSocket requires the exact local origin. Do not share the pairing code. Only use the console on a trusted local machine.
 
 POST /demonstrations creates a single-partition demonstration when at least two workers are idle and there is no other active job. POST /demonstrations/{id}/interrupt closes the assigned gRPC stream only after computation starts on attempt one and a spare is available. Both require authentication and return 409 on a guard failure. The launcher sets a 25-second lease and a 45-second job deadline.
 
 Metrics include Started and Throughput, an array of counts for the latest complete seconds in ascending order, ending just before At rounded down to the second. Registrations include Registered. The browser receives health updates every 250 ms, reloads job data on sequence changes and reconciles on reconnect.
+
+## History administration
+
+GET /history filters by exact id and state, then by case-insensitive substring of job ID, task number or assigned worker ID with search (128 bytes maximum). Use order=Oldest, Largest (input N) or Newest. SQLite sorts before applying the 25-row page offset. New submissions can shift pages. Broad searches scan JSON and have a three-second request context. GET /storage returns logical SQLite file bytes including reusable pages, excluding journals.
+
+History is unlimited by default. Back up the closed database before opting in. Setting CF_HISTORY_KEEP to a nonnegative integer enables a check every minute. This keeps the newest N terminal jobs by submission order. Zero removes all terminal jobs, including dead letters. Active jobs, study rows and the published benchmark files are outside the deletion scope. Deletion frees pages for reuse and may leave the file length unchanged.
+
+For a one-time administrative cleanup, DELETE /history?keep=1000&confirm=prune requires the API bearer credential. A paired browser session alone cannot authorize cleanup. The response contains the number deleted. The launcher keeps this credential private. For administrative use start the binaries with your own secrets. Do not paste credentials into URLs or commit them.
+
+## Pairing and transport
+
+The launcher creates fresh role secrets and prints a single-use pairing code valid for ten minutes. Keep terminal output private. Restart and use the new code if the session expires or the cookie is lost. A paired stream rechecks expiry before sending each snapshot. Browser credentials use HttpOnly and SameSite Strict with Secure on HTTPS. Workers share one role credential. The authenticated dashboard operator can submit jobs, change placement and trigger the restricted failure demonstration.
+
+Both listeners stay on IPv4 loopback. The default launcher uses plaintext and refuses TLS environment settings. For optional server-authenticated TLS, run the binaries directly from the project root after building. Supply distinct random CF_WORKER_TOKEN and CF_API_TOKEN values of at least 24 characters to the coordinator. Set CF_TLS_CERT to a PEM chain with an IP subject alternative name for 127.0.0.1, CF_TLS_KEY to its private key file, CF_DB to a writable path and optionally CF_PAIR to a fresh random code of at least 16 characters. Launch bin/coordinator. In a separate environment give bin/worker only the matching worker token and CF_TLS_CA pointing to its trusted PEM CA. Repeat for additional workers. Use https://127.0.0.1:50880/ with a browser that trusts the CA. The console selects WSS automatically. Missing or invalid keys fail startup. Keep private files outside the checkout. Research pools still use isolated plaintext loopback streams. There is no mutual TLS or individual worker identity management.

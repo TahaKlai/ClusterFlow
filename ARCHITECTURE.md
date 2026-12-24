@@ -135,7 +135,7 @@ SQLite stores a job snapshot and its chronological history in one atomic row upd
 
 ## Trade-offs
 
-One coordinator and synchronous SQLite writes under the scheduler lock limit throughput. No replication, TLS, automatic history pruning or dead-letter redrive. Events are bounded and volatile. Dead-letter history remains queryable in SQLite. Workers are trusted local processes. Authentication uses shared role credentials and PIDs are self-reported. The demo only terminates handles it created.
+One coordinator and synchronous SQLite writes under the scheduler lock limit throughput. There is no replication or dead-letter redrive. TLS for direct launches and terminal history pruning are opt-in. See [configuration](API.md). Events are bounded and volatile. Dead-letter history remains queryable in SQLite. Workers are trusted local processes. Authentication uses shared role credentials and PIDs are self-reported. The demo only terminates handles it created.
 
 ## Interview questions
 
@@ -144,3 +144,9 @@ One coordinator and synchronous SQLite writes under the scheduler lock limit thr
 **Why persist before dispatch?** A crash can otherwise leave a running worker with no durable ownership record.
 
 **Why reject an old but correct result?** A replacement may already own the task. Attempt checks prevent both results from changing the aggregate.
+
+## Storage and shutdown boundaries
+
+The version-zero snapshot schema upgrades transactionally to version one by adding a state index and ensuring both tables exist. A newer unknown version is refused. The coordinator serializes mutations under its scheduler lock and limits the SQLite pool to one connection. Failure to write a job closes a failure channel. Dispatch stops and the main loop closes listeners and returns an error. Recovery reads the last committed snapshot. Study write failures are reported separately.
+
+The managed launcher closes stdin pipes to signal cancellation, waits for child exits and uses a bounded fallback for an unresponsive process. Work still in flight may require a retry after restart. The launcher never searches the operating system for processes by name.

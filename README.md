@@ -1,143 +1,100 @@
-<img src="frontend/public/logo.svg" width="76" alt="ClusterFlow">
+<img src="frontend/public/logo.svg" width="68" alt="ClusterFlow logo">
 
 # ClusterFlow
 
-[![Go CI](https://github.com/TahaKlai/ClusterFlow/actions/workflows/go.yml/badge.svg)](https://github.com/TahaKlai/ClusterFlow/actions/workflows/go.yml)
-![Go](https://img.shields.io/badge/Go-1.27.5-007d9c)
-![Transport](https://img.shields.io/badge/gRPC-Protobuf-254765)
+[![Build and qualification](https://github.com/TahaKlai/ClusterFlow/actions/workflows/go.yml/badge.svg?branch=main)](https://github.com/TahaKlai/ClusterFlow/actions/workflows/go.yml)
+[![Latest release](https://img.shields.io/github/v/release/TahaKlai/ClusterFlow)](https://github.com/TahaKlai/ClusterFlow/releases/latest)
+![Go and gRPC](https://img.shields.io/badge/Go-gRPC-007d9c)
+![React and TypeScript](https://img.shields.io/badge/React-TypeScript-315bb5)
 
-ClusterFlow distributes numerical jobs across independent Go worker processes. A React console shows slot utilization, placement decisions and heartbeat recovery. SQLite preserves assignment history and accepted partitions across coordinator restarts.
+**Watch a worker fail halfway through a calculation. Follow its unfinished work to another process and verify the answer.** ClusterFlow is a distributed computing lab with a Go coordinator, independent workers and an interactive React console.
 
-## Watch distributed rendering
+[Watch the 73-second demo](https://github.com/TahaKlai/ClusterFlow/releases/download/v0.1.0/ClusterFlow.mp4) · [Windows x86_64](https://github.com/TahaKlai/ClusterFlow/releases/download/v0.1.0/ClusterFlow-v0.1.0-windows-x86_64.zip) · [Linux x86_64](https://github.com/TahaKlai/ClusterFlow/releases/download/v0.1.0/ClusterFlow-v0.1.0-linux-x86_64.zip) · [SHA-256](https://github.com/TahaKlai/ClusterFlow/releases/download/v0.1.0/SHA256SUMS)
 
-![A verified 512-pixel Mandelbrot image computed by three workers](docs/images/mandelbrot.jpg)
+![Live overview with three workers, topology and measured throughput](docs/images/overview.jpg)
 
-Start the console below. Open **Workload Laboratory**, choose **Mandelbrot renderer** and run the workload. Every square is computed by a worker. The colored labels show which worker returned each tile. Enable pacing and confirm **Interrupt tile 1** during the eight-second window to disconnect that worker's stream. A retry mark identifies recomputed tiles. Disable pacing when comparing render times. [View a recovered image](docs/images/tile-recovery.jpg).
+## Try it locally
 
-## Scheduling research
+Install Node.js 22.20 or newer LTS. Verify and extract the unsigned package using the [quick start](QUICKSTART.md). From its root run
 
-Compare Round Robin, smooth Weighted Round Robin, Least Loaded and Resource-Aware placement in **Scheduling Strategies**. Priority mode orders jobs with aging and uses Least Loaded placement. **Research Laboratory** launches a separate local pool, supports cancellation and exports CSV or JSON. The published dataset contains 955 timed batches of 24 verified jobs across 41 conditions on a single laptop.
-
-| Four workers, five slots | Lowest distributed median | Serial batch | Distributed batch |
-|---|---|---:|---:|
-| Uniform matrix products | Round Robin | 261.60 ms | 76.44 ms |
-| Mixed kernels | Least Loaded | 83.77 ms | 28.60 ms |
-| Uneven matrix dimensions | Weighted Round Robin | 113.70 ms | 35.46 ms |
-
-For small tasks with one worker, sequential execution was faster. In the priority comparison on five slots, mean urgent-job latency fell from 9.66 to 2.79 ms at the median across runs, with a 1 ms increase in batch completion time. Near-ties and changes in ranking make a single default winner hard to justify.
-
-[Study and reproduction commands](BENCHMARKS.md) · [All conditions](benchmarks/conditions.md) · [Scheduling controls](docs/images/scheduling.jpg) · [Research Laboratory](docs/images/research.jpg)
-
-![Measured throughput, latency distribution and utilization](docs/images/scaling.jpg)
-
-## Live dashboard
-
-![Overview with measured task throughput and three connected workers](docs/images/overview.jpg)
-
-### Start on Windows
-
-Install Go 1.27.5, PowerShell 7 and Node.js 22.20 or compatible newer LTS with npm. From a checkout of this repository run
-
-```powershell
-./scripts/start.ps1
+```sh
+node scripts/cluster.mjs
 ```
 
-The first run installs the locked frontend dependencies. The script builds the production React application, starts a coordinator and three workers, then checks the workers against its child process handles. Open [the local console](http://127.0.0.1:50880/) and enter the pairing code printed in that terminal. Keep the terminal open. Use Ctrl+C there or run `./scripts/stop.ps1` from the project directory. The launcher owns its children and stores history in `bin/dashboard.db`.
+Enter the single-use terminal code at [127.0.0.1:50880](http://127.0.0.1:50880/) within ten minutes. Ctrl+C stops the cluster. The launcher uses plaintext loopback and stores history in bin/dashboard.db.
 
-### Demonstrate a failure
+For a **source build**, install Go 1.27.5 and npm as well. Clone and run the launcher for your platform.
 
-1. In **Fault Tolerance**, start a demonstration with an empty queue and at least two idle workers.
-2. Once the assignment appears, choose **Interrupt worker** within 20 seconds and confirm.
-3. Watch the heartbeat expire and the task move to a different worker. Check the timeline, attempt count and verified sum.
-
-The browser interrupts the first demonstration stream only. No endpoint accepts an OS process ID. The worker computes a real sum and deliberately holds its first reply for 20 seconds to allow manual intervention. The replacement holds its reply for one second so the reassignment is visible. The captured run took 2,566 ms from injection to completion, including that delay. The separate PowerShell recovery script below tests actual process loss.
-
-![Controlled disconnection and recovery timeline](docs/images/recovery.jpg)
-
-<details>
-<summary>Explore topology, tasks and worker inspection</summary>
-
-![Interactive cluster topology](docs/images/topology.jpg)
-![Task manager showing verified jobs](docs/images/tasks.jpg)
-![Worker inspection panel](docs/images/worker.jpg)
-
-</details>
-
-React and TypeScript render the console. React Flow displays assignments and results, Recharts plots accepted partitions per second, and TanStack Query reconciles REST snapshots with WebSocket events. Task counts cover active and recent jobs. SQLite history is paginated separately. Offline workers reflect disconnects observed by the current console. The throughput window covers up to 60 full seconds since coordinator startup. Success rate excludes canceled and unfinished partitions.
-
-### Browser checks
-
-With ports 50551 and 50880 free and Chrome installed, run the following in PowerShell from the root. Tests launch isolated clusters with temporary databases. Set CF_SCREENSHOTS to 1 to refresh the original console screenshots or CF_PHASE6 to 1 for the research and rendering captures.
-
-```powershell
-npm --prefix frontend ci
-npm --prefix frontend run lint
-npm --prefix frontend run build
-New-Item -ItemType Directory -Force bin
-go build -o bin/ ./cmd/...
-npm --prefix frontend test
-```
-
-## Run the command-line experiment
-
-Install Go 1.27.5 and PowerShell 7. Generated Go bindings are committed. From a terminal with Git available, run
-
-```powershell
+```sh
 git clone https://github.com/TahaKlai/ClusterFlow.git
 cd ClusterFlow
-./scripts/demo.ps1 -KeepRunning
+sh scripts/start.sh
 ```
 
-The script builds the project executables, starts one coordinator and three workers, compares their process IDs with the registry and checks the sum of squares from 1 through 2,000,000. Expect **2666668666667000000** and **Verified = true**. Press Enter to stop those four processes. Omit `-KeepRunning` for a one-shot check.
+On Windows use PowerShell 7 and `./scripts/start.ps1` in place of the shell script. [Build, test and recovery commands](docs/OPERATIONS.md)
 
-## Failure demonstrations
+## Follow a computation
 
-Run separately with the previous cluster stopped.
+In **Workload Laboratory**, run Mandelbrot with presentation pacing. Interrupt tile 1 and watch the retry markers. The scheduler reassigns unfinished tiles, and the coordinator checks the assembled image against a sequential render. Disable pacing for timing comparisons.
 
-```powershell
-./scripts/recovery.ps1
-./scripts/recovery.ps1 -RestartCoordinator
-```
+| Interactive topology | Distributed Mandelbrot |
+|---|---|
+| ![Coordinator and worker links](docs/images/topology.jpg) | ![Verified image with tile owners](docs/images/mandelbrot.jpg) |
+| **Fault recovery** | **Research laboratory** |
+| ![Heartbeat and reassignment timeline](docs/images/recovery.jpg) | ![Recorded policy comparison](docs/images/research.jpg) |
 
-The first command kills an active child worker and verifies heartbeat recovery, duplicate rejection and the sequential result. The second restarts the coordinator during execution and checks that the original job completes on attempt two.
+The six workloads partition different kinds of data. Sum of squares splits integer ranges, matrix multiplication distributes rows, Monte Carlo π counts seeded samples, numerical integration combines midpoint sums, parallel sort merges sorted chunks and Mandelbrot assembles sixteen tiles.
 
-## API
-
-The scripts generate temporary keys by default. For interactive access, set CF_API_TOKEN to the same private random value in both terminals before launching the demo. From the second PowerShell terminal run
-
-```powershell
-$headers = @{ Authorization = "Bearer $env:CF_API_TOKEN" }
-Invoke-RestMethod -Headers $headers http://127.0.0.1:50880/workers
-Invoke-RestMethod -Headers $headers -Method Post 'http://127.0.0.1:50880/squares?n=10001&parts=3'
-```
-
-GET /workers returns ID, PID, capacity and busy state. POST /squares accepts an empty body with 1 ≤ parts ≤ min(n, 32) and n ≤ 2,000,000. Responses include inclusive ranges and integer sums in partition order. Preserve 64-bit integers when parsing JSON. Invalid inputs return 400, insufficient slots 503, broken assignments 502 and deadline expiry 504.
-
-## Design
+## Architecture
 
 ```mermaid
 flowchart LR
-    CLI -->|HTTP| C[Coordinator]
-    C <-->|gRPC stream| A[Worker A]
-    C <-->|gRPC stream| B[Worker B]
-    C <-->|gRPC stream| D[Worker C]
+  UI[React + TypeScript] <-->|REST and WebSocket| C[Go coordinator]
+  C <-->|Job snapshots| DB[(SQLite)]
+  C <-->|gRPC| A[Worker 1]
+  C <-->|gRPC| B[Worker 2]
+  C <-->|gRPC| D[Worker 3]
 ```
 
-Go provides lightweight concurrent stream handlers. Protobuf makes registration and results explicit. Round robin scans at most W workers per placement and skips workers without a free slot. It suits equal-capacity workers but ignores differences in processor speed.
+The hard part is distinguishing a failed computation from a late reply. An expired lease permits another attempt. Matching the worker, partition, attempt and deadline under one lock prevents double counting. A restart restores committed partitions from SQLite.
 
-Both listeners bind to IPv4 loopback. Workers and API clients authenticate separately over plaintext local connections. Read the [API and configuration guide](API.md) for asynchronous jobs, history and WebSocket events. Keep ports 50551 and 50880 private. See [architecture](ARCHITECTURE.md), [measurements](BENCHMARKS.md) and [roadmap](ROADMAP.md).
-
-## Verify
-
-```powershell
-go fmt ./...
-go vet ./...
-go test ./...
-go test -race ./...
-go test '-bench=.' ./...
-./scripts/demo.ps1
+```mermaid
+sequenceDiagram
+    participant C as Coordinator
+    participant A as Worker 1
+    participant B as Worker 2
+    C->>A: Tile 1, attempt 1
+    A-->>C: Computing
+    Note over C,A: Heartbeat expires
+    C->>B: Tile 1, attempt 2 after backoff
+    B-->>C: Computed tile
+    C->>C: Persist accepted partition
+    A-->>C: Possible late reply
+    C->>C: Reject obsolete attempt
 ```
 
-Race detection requires a supported cgo toolchain. The Linux workflow includes this check. Network tests exercise real TCP streams within a test process. The demo separately checks independent OS processes.
+[Architecture and delivery guarantees](ARCHITECTURE.md) · [API, retention and optional TLS](API.md)
+
+## What did scheduling change?
+
+The published [raw measurements](benchmarks/runs.json) cover **22,920 timed jobs** in 955 batches across 41 single-host conditions. Each of 191 rows summarizes five repetitions. Here is one condition, large matrix products on eight workers with ten configured slots.
+
+| Policy | Decision | Median batch | Median paired speedup |
+|---|---|---:|---:|
+| Sequential baseline | One serial run | 267.889 ms | 1.00× |
+| Round Robin | Rotate eligible workers | 56.240 ms | 4.76× |
+| Weighted Round Robin | Favor configured capacity | 55.778 ms | 4.75× |
+| Least Loaded | Compare free fractions | 54.651 ms | 4.80× |
+| Resource-Aware | Combine free slots and observed rates | 54.808 ms | 4.89× |
+
+Least Loaded reached 439.15 jobs/s. Resource-Aware led on paired speedup because each repetition had its own serial baseline. The two median times differ by only 0.157 ms. The fifth policy, **priority with aging**, was tested separately for urgent-job latency.
+
+Small jobs expose coordination and serialization costs. One worker took 5.02 ms under Round Robin for a Monte Carlo batch that took 1.55 ms sequentially. Workers shared hardware, capacity differences were configured and timed scheduling experiments excluded SQLite. These observations cannot predict multi-host scaling.
+
+[Method and paired measurements](BENCHMARKS.md) · [All conditions](benchmarks/conditions.md) · [Qualification](docs/QUALIFICATION.md)
+
+## Boundaries and next steps
+
+A single coordinator limits availability. Synchronous database writes compete with scheduling. Retries can repeat computation, so kernels must tolerate replay. The next experiments should measure network delay and durable writes on separate hosts. [Roadmap](ROADMAP.md) · [Interview guide](docs/INTERVIEW_GUIDE.md)
 
 Built by [Taha Klai](https://github.com/TahaKlai).

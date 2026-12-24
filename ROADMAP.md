@@ -6,11 +6,12 @@
 - [x] SQLite recovery, job API, cancellation, authentication and WebSocket events
 - [x] React dashboard, topology and controlled failure laboratory
 - [x] Additional numerical workloads, scheduling strategies and repeatable experiments
-- [ ] Release qualification, clean install checks, signed-off artifacts and v0.1.0
-- [ ] Profile integration with verified results
+- [x] Bounded reliability tests, history maintenance and cross-platform package checks
+- [x] Portfolio documentation, demonstration and interview preparation
 
-## Phase 7 candidate checks
+## After v0.1.0
 
-- Exercise upgrades and clean installs on Windows and Linux, including SQLite restart tests and limited free disk.
-- Soak-test concurrent cancellations, long queues, reconnect storms, slow viewers and history retention.
-- Check API payload compatibility and credential handling, verify signed-off build artifacts and checksums, then decide whether to release v0.1.0.
+- Compare multi-host results against the single-host baseline with separate network and storage measurements.
+- Investigate replicated coordination and fencing before supporting failover across coordinators.
+- Measure history query latency on larger datasets before adding indexed search or cursor pagination.
+- Explore per-worker identities, certificate rotation and release signing.

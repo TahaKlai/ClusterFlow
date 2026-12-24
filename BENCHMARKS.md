@@ -116,3 +116,19 @@ Two individual Windows observations on the same laptop, each with three local wo
 Run ./scripts/recovery.ps1. Each worker repeats the full arithmetic kernel 1,800 times per assignment to create a measurable interruption window. It signals computing after the first pass and deliberately sends the final result twice. The script kills only its assigned child, then checks heartbeat expiry, a different PID on attempt two, one acceptance and an increased rejection counter. A sequential PowerShell loop independently confirms 2666668666667000000.
 
 The stopwatch includes termination, remaining heartbeat grace, backoff, recomputation and polling. It excludes the sequential check. Heartbeats every 200 ms, expiry 1,200 ms, initial backoff 100 ms, lease 15 s, deadline 45 s. These are demonstrations, insufficient to estimate persistence overhead or a latency distribution.
+
+## Checking the paired rankings
+
+Run `node scripts/check-data.mjs` on the preserved raw rows. It checks 41 conditions, 191 groups of five distinct repetitions, 955 batches and 24 latency observations per batch. The six available kernels are described in [architecture](ARCHITECTURE.md). The experimental scenarios sample a subset of those kernels.
+
+For the large matrix case with eight varied workers and ten slots, these are the corresponding batch times in milliseconds. Ratios use the serial time from the same repetition.
+
+| Run | Serial | Resource-Aware | Least Loaded | Serial / RA | Serial / LL |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 265.0102 | 53.8373 | 56.0706 | 4.9224 | 4.7264 |
+| 2 | 262.3240 | 53.7010 | 54.6510 | 4.8849 | 4.8000 |
+| 3 | 269.5025 | 59.5565 | 57.0508 | 4.5252 | 4.7239 |
+| 4 | 271.8988 | 55.5658 | 53.0990 | 4.8933 | 5.1206 |
+| 5 | 267.8886 | 54.8080 | 54.0826 | 4.8878 | 4.9533 |
+
+The median RA ratio comes from run 5 and the median LL ratio comes from run 2. The latter has a faster serial baseline, so even a shorter LL time produces a smaller speedup. Taking the median after division preserves the pairing. Dividing two independent medians discards it. With a fixed batch of 24 jobs, throughput uses the same numerator every time. LL therefore leads on median throughput (439.15 jobs/s) and elapsed time (54.651 ms), while RA leads on median paired speedup (4.89× versus 4.80×). The 0.157 ms median time difference is smaller than either policy's median absolute deviation. Five runs on shared hardware provide little basis for choosing a universal winner.
