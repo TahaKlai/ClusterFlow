@@ -1,4 +1,4 @@
-<img src="logo.svg" width="76" alt="ClusterFlow">
+<img src="frontend/public/logo.svg" width="76" alt="ClusterFlow">
 
 # ClusterFlow
 
@@ -8,7 +8,55 @@
 
 How can a caller check that a distributed computation produced the right answer? ClusterFlow divides an integer range among independent Go processes, collects partial sums over TCP and checks each one against an analytical reference. SQLite preserves progress across coordinator restarts.
 
-## Run the experiment
+## Live dashboard
+
+![Overview with measured task throughput and three connected workers](docs/images/overview.jpg)
+
+### Start on Windows
+
+Install Go 1.27.5, PowerShell 7 and Node.js 22.20 or compatible newer LTS with npm. From a checkout of this repository run
+
+```powershell
+./scripts/start.ps1
+```
+
+The first run installs the locked frontend dependencies. The script builds the production React application, starts a coordinator and three workers, then checks the workers against its child process handles. Open [the local console](http://127.0.0.1:50880/) and enter the pairing code printed in that terminal. Keep the terminal open. Use Ctrl+C there or run `./scripts/stop.ps1` from the project directory. The launcher owns its children and stores history in `bin/dashboard.db`.
+
+### Demonstrate a failure
+
+1. In **Fault Tolerance**, start a demonstration with an empty queue and at least two idle workers.
+2. Once the assignment appears, choose **Interrupt worker** within 20 seconds and confirm.
+3. Watch the heartbeat expire and the task move to a different worker. Check the timeline, attempt count and verified sum.
+
+The browser interrupts the first demonstration stream only. No endpoint accepts an OS process ID. The worker computes a real sum and deliberately holds its first reply for 20 seconds to allow manual intervention. The replacement holds its reply for one second so the reassignment is visible. The captured run took 2,566 ms from injection to completion, including that delay. The separate PowerShell recovery script below tests actual process loss.
+
+![Controlled disconnection and recovery timeline](docs/images/recovery.jpg)
+
+<details>
+<summary>Explore topology, tasks and worker inspection</summary>
+
+![Interactive cluster topology](docs/images/topology.jpg)
+![Task manager showing verified jobs](docs/images/tasks.jpg)
+![Worker inspection panel](docs/images/worker.jpg)
+
+</details>
+
+React and TypeScript render the console. React Flow displays assignments and results, Recharts plots accepted partitions per second, and TanStack Query reconciles REST snapshots with WebSocket events. Task counts cover active and recent jobs. SQLite history is paginated separately. Offline workers reflect disconnects observed by the current console. The throughput window covers up to 60 full seconds since coordinator startup. Success rate excludes canceled and unfinished partitions.
+
+### Browser checks
+
+With ports 50551 and 50880 free and Chrome installed, run the following in PowerShell from the root. Tests launch isolated clusters with temporary databases. Set CF_SCREENSHOTS to 1 only when refreshing the five captures.
+
+```powershell
+npm --prefix frontend ci
+npm --prefix frontend run lint
+npm --prefix frontend run build
+New-Item -ItemType Directory -Force bin
+go build -o bin/ ./cmd/...
+npm --prefix frontend test
+```
+
+## Run the command-line experiment
 
 Install Go 1.27.5 and PowerShell 7. Generated Go bindings are committed. From a terminal with Git available, run
 

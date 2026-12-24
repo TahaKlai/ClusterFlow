@@ -1,5 +1,15 @@
 # Project status
 
+## Phase 5 · React console
+
+Run ./scripts/start.ps1, open http://127.0.0.1:50880/ and pair using the code in the terminal. Stop with ./scripts/stop.ps1 or Ctrl+C. The Go coordinator serves the production bundle. No Docker or separate Vite server is required.
+
+Eight pages cover monitoring, topology, workers, jobs, experiments, recovery, history and settings. The dashboard uses local session authentication. Standalone bearer API access and worker metadata authentication remain available. Browser failure injection interrupts a single demonstration stream. The process-loss script remains separate.
+
+Local checks passed for Go formatting, build, vet, Go tests, TypeScript, ESLint, production bundling and two Playwright tests in installed Chrome. Checked 1440×1000, 1280×760 and 390×844. Confirmed startup readiness, shutdown, keyboard interaction, cancellation, failure recovery, exact sum, reconnection and invalid inputs. [CI](https://github.com/TahaKlai/ClusterFlow/actions/runs/51650646385) verified Linux race detection and both browser tests. Five real screenshots are under docs/images. The workspace grew by approximately 223 MB including local npm dependencies and generated assets, excluding shared caches.
+
+Limitations include one workload and Round Robin, recent-window worker history, page-local history search and sorting, local-only plaintext transport and a finite event buffer. The browser never receives the worker or bearer API keys. Next phase is scheduling research and additional workloads. Release and profile work remain deferred.
+
 ## Phases 3 and 4
 
 [Fault recovery](https://github.com/TahaKlai/ClusterFlow/commit/082146b) and [SQLite plus authenticated API](https://github.com/TahaKlai/ClusterFlow/commit/a64710c) are implemented. Local formatting, compilation, vet, repeated Go tests, WebSocket delivery and the original process demo passed. The worker-loss demo verified a replacement sum after 2,604 ms with SQLite. The coordinator restart demo recovered the same job ID on attempt two. See [measurements](BENCHMARKS.md), [API](API.md) and [Linux checks](https://github.com/TahaKlai/ClusterFlow/actions/runs/51647949092).

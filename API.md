@@ -29,3 +29,11 @@ Standalone coordinators require distinct CF_API_TOKEN and CF_WORKER_TOKEN values
 | CF_QUEUE | 128 | Active jobs including running work, 1–512 |
 
 Durations accept 20–600000 ms. Keep expiry comfortably above heartbeat interval. The synchronous POST /squares route retains a five-second wait and requires enough idle workers. Use /jobs for recovery experiments. Both accept 1 ≤ parts ≤ min(n,32) and n ≤ 2000000. The cluster supports 32 single-slot workers.
+
+## Dashboard mode
+
+The launcher enables static hosting and local pairing with CF_PAIR, a random startup value independent of the worker and API credentials. POST /pair uses X-Pair and issues an HttpOnly SameSite Strict session cookie scoped to this coordinator lifetime. Pairing attempts are limited to one per second. Browser REST calls require X-ClusterFlow set to dashboard and the session cookie. A paired WebSocket requires the exact local origin. Do not share the pairing code. Only use the console on a trusted local machine.
+
+POST /demonstrations creates a single-partition demonstration when at least two workers are idle and there is no other active job. POST /demonstrations/{id}/interrupt closes the assigned gRPC stream only after computation starts on attempt one and a spare is available. Both require authentication and return 409 on a guard failure. The launcher sets a 25-second lease and a 45-second job deadline.
+
+Metrics include Started and Throughput, an array of counts for the latest complete seconds in ascending order, ending just before At rounded down to the second. Registrations include Registered. The browser receives health updates every 250 ms, reloads job data on sequence changes and reconciles on reconnect.
