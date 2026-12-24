@@ -6,3 +6,5 @@ bin/
 coverage.out
 node_modules/
 dist/
+test-results/
+playwright-report/
