@@ -85,6 +85,7 @@ type Result struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            uint64                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
 	Sum           uint64                 `protobuf:"varint,2,opt,name=sum,proto3" json:"sum,omitempty"`
+	Attempt       uint32                 `protobuf:"varint,3,opt,name=attempt,proto3" json:"attempt,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -133,12 +134,22 @@ func (x *Result) GetSum() uint64 {
 	return 0
 }
 
+func (x *Result) GetAttempt() uint32 {
+	if x != nil {
+		return x.Attempt
+	}
+	return 0
+}
+
 type Event struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Body:
 	//
 	//	*Event_Hello
 	//	*Event_Result
+	//	*Event_Heartbeat
+	//	*Event_Started
+	//	*Event_Leaving
 	Body          isEvent_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -199,6 +210,33 @@ func (x *Event) GetResult() *Result {
 	return nil
 }
 
+func (x *Event) GetHeartbeat() bool {
+	if x != nil {
+		if x, ok := x.Body.(*Event_Heartbeat); ok {
+			return x.Heartbeat
+		}
+	}
+	return false
+}
+
+func (x *Event) GetStarted() uint64 {
+	if x != nil {
+		if x, ok := x.Body.(*Event_Started); ok {
+			return x.Started
+		}
+	}
+	return 0
+}
+
+func (x *Event) GetLeaving() bool {
+	if x != nil {
+		if x, ok := x.Body.(*Event_Leaving); ok {
+			return x.Leaving
+		}
+	}
+	return false
+}
+
 type isEvent_Body interface {
 	isEvent_Body()
 }
@@ -211,15 +249,34 @@ type Event_Result struct {
 	Result *Result `protobuf:"bytes,2,opt,name=result,proto3,oneof"`
 }
 
+type Event_Heartbeat struct {
+	Heartbeat bool `protobuf:"varint,3,opt,name=heartbeat,proto3,oneof"`
+}
+
+type Event_Started struct {
+	Started uint64 `protobuf:"varint,4,opt,name=started,proto3,oneof"`
+}
+
+type Event_Leaving struct {
+	Leaving bool `protobuf:"varint,5,opt,name=leaving,proto3,oneof"`
+}
+
 func (*Event_Hello) isEvent_Body() {}
 
 func (*Event_Result) isEvent_Body() {}
+
+func (*Event_Heartbeat) isEvent_Body() {}
+
+func (*Event_Started) isEvent_Body() {}
+
+func (*Event_Leaving) isEvent_Body() {}
 
 type Task struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            uint64                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
 	First         uint64                 `protobuf:"varint,2,opt,name=first,proto3" json:"first,omitempty"`
 	Last          uint64                 `protobuf:"varint,3,opt,name=last,proto3" json:"last,omitempty"`
+	Attempt       uint32                 `protobuf:"varint,4,opt,name=attempt,proto3" json:"attempt,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -275,6 +332,13 @@ func (x *Task) GetLast() uint64 {
 	return 0
 }
 
+func (x *Task) GetAttempt() uint32 {
+	if x != nil {
+		return x.Attempt
+	}
+	return 0
+}
+
 var File_proto_cluster_proto protoreflect.FileDescriptor
 
 const file_proto_cluster_proto_rawDesc = "" +
@@ -283,18 +347,23 @@ const file_proto_cluster_proto_rawDesc = "" +
 	"\fRegistration\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1a\n" +
 	"\bcapacity\x18\x02 \x01(\rR\bcapacity\x12\x10\n" +
-	"\x03pid\x18\x03 \x01(\x03R\x03pid\"*\n" +
+	"\x03pid\x18\x03 \x01(\x03R\x03pid\"D\n" +
 	"\x06Result\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x10\n" +
-	"\x03sum\x18\x02 \x01(\x04R\x03sum\"q\n" +
+	"\x03sum\x18\x02 \x01(\x04R\x03sum\x12\x18\n" +
+	"\aattempt\x18\x03 \x01(\rR\aattempt\"\xc9\x01\n" +
 	"\x05Event\x121\n" +
 	"\x05hello\x18\x01 \x01(\v2\x19.clusterflow.RegistrationH\x00R\x05hello\x12-\n" +
-	"\x06result\x18\x02 \x01(\v2\x13.clusterflow.ResultH\x00R\x06resultB\x06\n" +
-	"\x04body\"@\n" +
+	"\x06result\x18\x02 \x01(\v2\x13.clusterflow.ResultH\x00R\x06result\x12\x1e\n" +
+	"\theartbeat\x18\x03 \x01(\bH\x00R\theartbeat\x12\x1a\n" +
+	"\astarted\x18\x04 \x01(\x04H\x00R\astarted\x12\x1a\n" +
+	"\aleaving\x18\x05 \x01(\bH\x00R\aleavingB\x06\n" +
+	"\x04body\"Z\n" +
 	"\x04Task\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x14\n" +
 	"\x05first\x18\x02 \x01(\x04R\x05first\x12\x12\n" +
-	"\x04last\x18\x03 \x01(\x04R\x04last2@\n" +
+	"\x04last\x18\x03 \x01(\x04R\x04last\x12\x18\n" +
+	"\aattempt\x18\x04 \x01(\rR\aattempt2@\n" +
 	"\vCoordinator\x121\n" +
 	"\x04Join\x12\x12.clusterflow.Event\x1a\x11.clusterflow.Task(\x010\x01B*Z(github.com/TahaKlai/ClusterFlow/proto;pbb\x06proto3"
 
@@ -337,6 +406,9 @@ func file_proto_cluster_proto_init() {
 	file_proto_cluster_proto_msgTypes[2].OneofWrappers = []any{
 		(*Event_Hello)(nil),
 		(*Event_Result)(nil),
+		(*Event_Heartbeat)(nil),
+		(*Event_Started)(nil),
+		(*Event_Leaving)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

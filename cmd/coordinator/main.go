@@ -18,6 +18,33 @@ import (
 
 func routes(s *cluster.Server) http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /jobs", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write(s.Snapshot())
+	})
+	mux.HandleFunc("POST /jobs", func(w http.ResponseWriter, r *http.Request) {
+		n, _ := strconv.ParseUint(r.URL.Query().Get("n"), 10, 64)
+		parts, _ := strconv.ParseUint(r.URL.Query().Get("parts"), 10, 64)
+		id, err := s.Submit(n, parts)
+		if err != nil {
+			code := 400
+			if errors.Is(err, cluster.ErrBusy) {
+				code = 429
+			}
+			http.Error(w, err.Error(), code)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(202)
+		json.NewEncoder(w).Encode(map[string]string{"ID": id})
+	})
+	mux.HandleFunc("DELETE /jobs/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if !s.Cancel(r.PathValue("id")) {
+			http.Error(w, "not active", 409)
+			return
+		}
+		w.WriteHeader(204)
+	})
 	mux.HandleFunc("GET /workers", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(s.Workers())
@@ -71,7 +98,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	s := &cluster.Server{}
+	s := cluster.New(ctx, cluster.Environment())
 	g := grpc.NewServer(grpc.MaxRecvMsgSize(1024))
 	pb.RegisterCoordinatorServer(g, s)
 	defer g.Stop()

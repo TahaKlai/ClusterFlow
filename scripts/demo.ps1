@@ -1,4 +1,4 @@
-param([switch]$KeepRunning)
+param([switch]$KeepRunning,[switch]$Recover)
 $ErrorActionPreference = "Stop"
 Push-Location "$PSScriptRoot/.."
 $children = @()
@@ -26,6 +26,7 @@ try {
     } until ($nodes.Count -eq 3 -or (Get-Date) -gt $until)
     $expected = $children[1..3].Id
     if ($nodes.Count -ne 3 -or (Compare-Object $expected $nodes.PID)) { throw "Worker registration mismatch" }
+    if ($Recover) { . "$PSScriptRoot/experiment.ps1"; return }
     $result = Invoke-RestMethod -Method Post "$api/squares?n=2000000&parts=3"
     if (!$result.Verified -or $result.Sum -ne 2666668666667000000L -or (Compare-Object $expected $result.Parts.PID)) { throw "Verification failed" }
     $result | ConvertTo-Json -Depth 4
@@ -35,3 +36,4 @@ try {
     $env:PATH = $oldPath
     Pop-Location
 }
+

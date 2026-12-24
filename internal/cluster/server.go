@@ -2,51 +2,117 @@ package cluster
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"sync"
+	"time"
 
 	"github.com/TahaKlai/ClusterFlow/internal/workloads"
 	pb "github.com/TahaKlai/ClusterFlow/proto"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 )
 
-type Server struct {
-	pb.UnimplementedCoordinatorServer
-	mu       sync.Mutex
-	nodes    []*node
-	cursor   int
-	sequence uint64
+type State string
+
+const (
+	Queued    State = "queued"
+	Running   State = "running"
+	Retry     State = "backoff"
+	Completed State = "completed"
+	Dead      State = "dead_letter"
+	Canceled  State = "canceled"
+	TimedOut  State = "timed_out"
+	Idle      State = "idle"
+	Suspect   State = "suspect"
+	Offline   State = "offline"
+)
+
+func (x State) terminal() bool { return x == Completed || x == Dead || x == Canceled || x == TimedOut }
+
+type Config struct {
+	Expiry, Lease, Backoff, Timeout time.Duration
+	Retries, Limit                  int
 }
+
+func DefaultConfig() Config {
+	return Config{1500 * time.Millisecond, 5 * time.Second, 100 * time.Millisecond, 30 * time.Second, 3, 128}
+}
+
 type Worker struct {
 	ID       string
 	PID      int64
 	Capacity uint32
 	Busy     bool
+	State    State
+	LastSeen time.Time
+	Task     uint64
 }
 type node struct {
 	Worker
-	inbox chan assignment
+	inbox chan *pb.Task
+	stop  chan struct{}
+	part  *Part
+	job   *Job
 }
-type assignment struct {
-	task *pb.Task
-	done chan Part
+type Record struct {
+	At            time.Time
+	Task          uint64
+	Attempt       uint32
+	Worker, Event string
 }
 type Part struct {
 	Worker                 string
 	PID                    int64
 	Task, First, Last, Sum uint64
-	Error                  string
+	State                  State
+	Attempt                uint32
+	Until                  time.Time
+	Started                bool
 }
 type Report struct {
 	Parts    []Part
 	Sum      uint64
 	Verified bool
 }
+type Job struct {
+	Report
+	ID                string
+	N                 uint64
+	State             State
+	Created, Deadline time.Time
+	History           []Record
+	done              chan struct{}
+}
+type Server struct {
+	pb.UnimplementedCoordinatorServer
+	mu                 sync.Mutex
+	cfg                Config
+	nodes              []*node
+	cursor             int
+	jobs               []*Job
+	sequence, rejected uint64
+	save               func(*Job) error
+}
 
+func New(ctx context.Context, c Config) *Server {
+	s := &Server{cfg: c}
+	go func() {
+		ticker := time.NewTicker(20 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				s.mu.Lock()
+				s.tick(time.Now())
+				s.mu.Unlock()
+			}
+		}
+	}()
+	return s
+}
 func (s *Server) Workers() []Worker {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -57,130 +123,233 @@ func (s *Server) Workers() []Worker {
 	return out
 }
 
-func (s *Server) Join(stream grpc.BidiStreamingServer[pb.Event, pb.Task]) error {
-	event, err := stream.Recv()
-	if err != nil {
-		return err
+var ErrBusy = errors.New("insufficient slots or queue full")
+var ErrInput = errors.New("require 1 <= parts <= min(n,32), n <= 2000000")
+
+func (s *Server) submit(n, count uint64, immediate bool) (*Job, error) {
+	if count == 0 || count > 32 || n < count || n > workloads.MaxN {
+		return nil, ErrInput
 	}
-	h := event.GetHello()
-	if h == nil || len(h.Id) == 0 || len(h.Id) > 64 || h.Capacity != 1 || h.Pid <= 0 {
-		return status.Error(codes.InvalidArgument, "invalid registration")
-	}
-	n := &node{Worker: Worker{ID: h.Id, PID: h.Pid, Capacity: 1}, inbox: make(chan assignment, 1)}
 	s.mu.Lock()
-	for _, other := range s.nodes {
-		if other.ID == n.ID {
-			s.mu.Unlock()
-			return status.Error(codes.AlreadyExists, "duplicate worker")
+	defer s.mu.Unlock()
+	active, idle := 0, 0
+	for _, j := range s.jobs {
+		if !j.State.terminal() {
+			active++
 		}
 	}
-	if len(s.nodes) >= 32 {
-		s.mu.Unlock()
-		return status.Error(codes.ResourceExhausted, "cluster full")
+	for _, w := range s.nodes {
+		if w.State == Idle {
+			idle++
+		}
 	}
-	s.nodes = append(s.nodes, n)
-	s.mu.Unlock()
-	slog.Info("joined", "worker", n.ID, "pid", n.PID)
-	var active *assignment
-	defer func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		for i, v := range s.nodes {
-			if v == n {
-				s.nodes = append(s.nodes[:i], s.nodes[i+1:]...)
-				break
-			}
+	if active >= s.cfg.Limit || immediate && idle < int(count) {
+		return nil, ErrBusy
+	}
+	now := time.Now()
+	j := &Job{ID: rand.Text(), N: n, State: Queued, Created: now, Deadline: now.Add(s.cfg.Timeout), done: make(chan struct{})}
+	for i := range count {
+		s.sequence++
+		j.Parts = append(j.Parts, Part{Task: s.sequence, First: i*n/count + 1, Last: (i + 1) * n / count, State: Queued})
+	}
+	s.jobs = append(s.jobs, j)
+	s.record(j, nil, "submitted")
+	s.tick(now)
+	return j, nil
+}
+func (s *Server) Submit(n, count uint64) (string, error) {
+	j, e := s.submit(n, count, false)
+	if e != nil {
+		return "", e
+	}
+	return j.ID, nil
+}
+func (s *Server) Run(ctx context.Context, n, count uint64) (Report, error) {
+	if err := ctx.Err(); err != nil {
+		return Report{}, err
+	}
+	j, err := s.submit(n, count, true)
+	if err != nil {
+		return Report{}, err
+	}
+	select {
+	case <-ctx.Done():
+		s.Cancel(j.ID)
+		return Report{}, ctx.Err()
+	case <-j.done:
+		if j.State == TimedOut {
+			return Report{}, context.DeadlineExceeded
 		}
-		if active == nil {
-			select {
-			case a := <-n.inbox:
-				active = &a
-			default:
-			}
+		if !j.Verified {
+			return Report{}, errors.New(string(j.State))
 		}
-		if active != nil {
-			active.done <- Part{Worker: n.ID, Error: "worker disconnected or invalid result"}
+		return j.Report, nil
+	}
+}
+func (s *Server) Cancel(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, j := range s.jobs {
+		if j.ID == id && !j.State.terminal() {
+			s.finish(j, Canceled)
+			return true
 		}
-		slog.Info("left", "worker", n.ID)
-	}()
-	for {
-		select {
-		case <-stream.Context().Done():
-			return stream.Context().Err()
-		case a := <-n.inbox:
-			active = &a
-			t := a.task
-			if err := stream.Send(t); err != nil {
-				return err
-			}
-			event, err := stream.Recv()
-			if err != nil {
-				return err
-			}
-			r := event.GetResult()
-			if r == nil || r.Id != t.Id || r.Sum != workloads.Reference(t.Last)-workloads.Reference(t.First-1) {
-				return status.Error(codes.DataLoss, "incorrect result")
-			}
-			s.mu.Lock()
-			n.Busy = false
-			s.mu.Unlock()
-			a.done <- Part{n.ID, n.PID, t.Id, t.First, t.Last, r.Sum, ""}
-			active = nil
+	}
+	return false
+}
+func (s *Server) Snapshot() []byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, _ := json.Marshal(struct {
+		Jobs     []*Job
+		Rejected uint64
+	}{s.jobs, s.rejected})
+	return b
+}
+func (s *Server) record(j *Job, p *Part, event string) {
+	r := Record{At: time.Now(), Event: event}
+	if p != nil {
+		r.Task = p.Task
+		r.Worker = p.Worker
+		r.Attempt = p.Attempt
+	}
+	j.History = append(j.History, r)
+	slog.Info(event, "job", j.ID, "task", r.Task, "worker", r.Worker, "attempt", r.Attempt)
+	if s.save != nil {
+		if err := s.save(j); err != nil {
+			panic(err)
 		}
 	}
 }
-
-var ErrBusy = errors.New("insufficient idle workers")
-var ErrInput = errors.New("require 1 <= parts <= min(n,32), n <= 2000000")
-
-func (s *Server) Run(ctx context.Context, n, parts uint64) (Report, error) {
-	var out Report
-	if parts == 0 || parts > 32 || n < parts || n > workloads.MaxN {
-		return out, ErrInput
+func (s *Server) finish(j *Job, state State) {
+	j.State = state
+	for i := range j.Parts {
+		p := &j.Parts[i]
+		if !p.State.terminal() {
+			p.State = state
+		}
 	}
-	if err := ctx.Err(); err != nil {
-		return out, err
+	for _, w := range s.nodes {
+		if w.job == j {
+			s.drop(w)
+		}
 	}
-	done := make(chan Part, parts)
-	s.mu.Lock()
-	var chosen []*node
-	for i := 0; i < len(s.nodes) && len(chosen) < int(parts); i++ {
-		idx := (s.cursor + i) % len(s.nodes)
-		if node := s.nodes[idx]; !node.Busy {
-			chosen = append(chosen, node)
-			if len(chosen) == int(parts) {
+	s.record(j, nil, string(state))
+	close(j.done)
+}
+func (s *Server) drop(w *node) {
+	if w.State == Offline {
+		return
+	}
+	w.State = Offline
+	close(w.stop)
+	for i, n := range s.nodes {
+		if n == w {
+			s.nodes = append(s.nodes[:i], s.nodes[i+1:]...)
+			break
+		}
+	}
+}
+func (s *Server) fail(j *Job, p *Part, why string) {
+	if int(p.Attempt) > s.cfg.Retries {
+		p.State = Dead
+		s.record(j, p, why)
+		s.finish(j, Dead)
+		return
+	}
+	p.State = Retry
+	p.Started = false
+	p.Until = time.Now().Add(s.cfg.Backoff << (p.Attempt - 1))
+	s.record(j, p, why)
+}
+func (s *Server) expire(w *node, reason string) {
+	s.drop(w)
+	if w.part != nil {
+		s.fail(w.job, w.part, reason)
+	}
+}
+func (s *Server) tick(now time.Time) {
+	for _, w := range append([]*node(nil), s.nodes...) {
+		if w.State == Offline {
+			continue
+		}
+		if now.Sub(w.LastSeen) >= s.cfg.Expiry {
+			s.expire(w, "heartbeat_expired")
+		} else if w.part != nil && !now.Before(w.part.Until) {
+			s.expire(w, "lease_expired")
+		}
+	}
+	keep := s.jobs[:0]
+	for i, j := range s.jobs {
+		if j.State.terminal() && i < len(s.jobs)-64 {
+			continue
+		}
+		keep = append(keep, j)
+		if j.State.terminal() {
+			continue
+		}
+		if !now.Before(j.Deadline) {
+			s.finish(j, TimedOut)
+			continue
+		}
+		for k := range j.Parts {
+			p := &j.Parts[k]
+			if p.State != Queued && (p.State != Retry || now.Before(p.Until)) {
+				continue
+			}
+			for offset := range s.nodes {
+				idx := (s.cursor + offset) % len(s.nodes)
+				w := s.nodes[idx]
+				if w.State != Idle {
+					continue
+				}
 				s.cursor = (idx + 1) % len(s.nodes)
+				w.State = Running
+				w.Busy = true
+				w.part = p
+				w.job = j
+				w.Task = p.Task
+				j.State = Running
+				p.State = Running
+				p.Worker = w.ID
+				p.PID = w.PID
+				p.Attempt++
+				p.Until = now.Add(s.cfg.Lease)
+				s.record(j, p, "assigned_round_robin")
+				w.inbox <- &pb.Task{Id: p.Task, First: p.First, Last: p.Last, Attempt: p.Attempt}
 				break
 			}
 		}
 	}
-	if len(chosen) < int(parts) {
-		s.mu.Unlock()
-		return out, ErrBusy
+	s.jobs = keep
+}
+func (s *Server) accept(w *node, r *pb.Result) bool {
+	p, j := w.part, w.job
+	now := time.Now()
+	if w.State != Running || p == nil || p.State != Running || r.Id != p.Task || r.Attempt != p.Attempt || !now.Before(p.Until) || !now.Before(j.Deadline) || now.Sub(w.LastSeen) >= s.cfg.Expiry {
+		s.rejected++
+		return false
 	}
-	for i, node := range chosen {
-		node.Busy = true
-		s.sequence++
-		t := &pb.Task{Id: s.sequence, First: uint64(i)*n/parts + 1, Last: uint64(i+1) * n / parts}
-		node.inbox <- assignment{t, done}
-		slog.Info("assigned", "task", t.Id, "worker", node.ID, "reason", "round robin: idle slot")
+	if r.Sum != workloads.Reference(p.Last)-workloads.Reference(p.First-1) {
+		s.rejected++
+		s.expire(w, "invalid_result")
+		return false
 	}
-	s.mu.Unlock()
-	for range chosen {
-		select {
-		case p := <-done:
-			if p.Error != "" {
-				return out, fmt.Errorf("%s: %s", p.Worker, p.Error)
-			}
-			out.Parts = append(out.Parts, p)
-			out.Sum += p.Sum
-		case <-ctx.Done():
-			return out, ctx.Err()
+	w.part = nil
+	w.job = nil
+	w.Task = 0
+	w.State = Idle
+	w.Busy = false
+	p.State = Completed
+	p.Sum = r.Sum
+	j.Sum += r.Sum
+	s.record(j, p, "accepted")
+	for _, other := range j.Parts {
+		if other.State != Completed {
+			return true
 		}
 	}
-	out.Verified = out.Sum == workloads.Reference(n)
-	if !out.Verified {
-		return out, errors.New("aggregate mismatch")
-	}
-	return out, nil
+	j.Verified = j.Sum == workloads.Reference(j.N)
+	s.finish(j, Completed)
+	return true
 }

@@ -28,7 +28,7 @@ func TestNetwork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := new(Server)
+	s := New(t.Context(), DefaultConfig())
 	g := grpc.NewServer()
 	defer g.Stop()
 	pb.RegisterCoordinatorServer(g, s)

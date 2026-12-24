@@ -1,0 +1,104 @@
+package cluster
+
+import (
+	"context"
+	pb "github.com/TahaKlai/ClusterFlow/proto"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"log/slog"
+	"time"
+)
+
+func (s *Server) register(h *pb.Registration) (*node, error) {
+	if h == nil || len(h.Id) == 0 || len(h.Id) > 64 || h.Capacity != 1 || h.Pid <= 0 {
+		return nil, status.Error(codes.InvalidArgument, "invalid registration")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, n := range s.nodes {
+		if h.Id == n.ID {
+			return nil, status.Error(codes.AlreadyExists, "duplicate worker")
+		}
+	}
+	if len(s.nodes) >= 32 {
+		return nil, status.Error(codes.ResourceExhausted, "cluster full")
+	}
+	w := &node{Worker: Worker{ID: h.Id, PID: h.Pid, Capacity: 1, State: Idle, LastSeen: time.Now()}, inbox: make(chan *pb.Task, 1), stop: make(chan struct{})}
+	s.nodes = append(s.nodes, w)
+	slog.Info("joined", "worker", w.ID, "pid", w.PID)
+	return w, nil
+}
+func (s *Server) receive(w *node, e *pb.Event) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if w.State == Offline {
+		return
+	}
+	if time.Since(w.LastSeen) >= s.cfg.Expiry {
+		s.expire(w, "heartbeat_expired")
+		return
+	}
+	switch {
+	case e.GetHeartbeat():
+		w.LastSeen = time.Now()
+	case e.GetLeaving():
+		s.expire(w, "graceful_exit")
+	case e.GetResult() != nil:
+		s.accept(w, e.GetResult())
+	case e.GetStarted() != 0 && w.Task == e.GetStarted() && !w.part.Started:
+		w.part.Started = true
+		s.record(w.job, w.part, "computing")
+	}
+}
+func (s *Server) Join(stream grpc.BidiStreamingServer[pb.Event, pb.Task]) error {
+	events := make(chan *pb.Event)
+	go func() {
+		defer close(events)
+		for {
+			e, err := stream.Recv()
+			if err != nil {
+				return
+			}
+			select {
+			case events <- e:
+			case <-stream.Context().Done():
+				return
+			}
+		}
+	}()
+	var hello *pb.Event
+	select {
+	case hello = <-events:
+	case <-time.After(3 * time.Second):
+		return status.Error(codes.DeadlineExceeded, "registration timeout")
+	}
+	w, err := s.register(hello.GetHello())
+	if err != nil {
+		return err
+	}
+	defer func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if w.State != Offline {
+			w.State = Suspect
+		}
+	}()
+	for {
+		select {
+		case <-w.stop:
+			return nil
+		case <-stream.Context().Done():
+			return context.Canceled
+		case e, ok := <-events:
+			if !ok {
+				return nil
+			}
+			s.receive(w, e)
+		case task := <-w.inbox:
+			if err := stream.Send(task); err != nil {
+				return err
+			}
+		}
+	}
+}

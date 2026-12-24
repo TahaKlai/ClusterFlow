@@ -18,3 +18,5 @@ jobs:
       - run: go test -race ./...
       - run: ./scripts/demo.ps1
         shell: pwsh
+      - run: ./scripts/recovery.ps1
+        shell: pwsh

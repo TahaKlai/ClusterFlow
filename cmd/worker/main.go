@@ -26,7 +26,7 @@ func main() {
 	}
 	defer conn.Close()
 	for ctx.Err() == nil {
-		err = cluster.ServeWorker(ctx, pb.NewCoordinatorClient(conn), id)
+		err = cluster.Work(ctx, pb.NewCoordinatorClient(conn), id, cluster.Millis("HEARTBEAT_MS", 300), cluster.Setting("DEMO_PASSES", 1, 1, 5000), os.Getenv("CF_DEMO_REPLAY") == "1")
 		if ctx.Err() != nil {
 			return
 		}

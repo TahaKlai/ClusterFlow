@@ -13,15 +13,21 @@ message Registration {
 message Result {
   uint64 id = 1;
   uint64 sum = 2;
+  uint32 attempt = 3;
 }
 message Event {
   oneof body {
     Registration hello = 1;
     Result result = 2;
+    bool heartbeat = 3;
+    uint64 started = 4;
+    bool leaving = 5;
   }
 }
 message Task {
   uint64 id = 1;
   uint64 first = 2;
   uint64 last = 3;
+  uint32 attempt = 4;
 }
+
