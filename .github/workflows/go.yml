@@ -20,3 +20,5 @@ jobs:
         shell: pwsh
       - run: ./scripts/recovery.ps1
         shell: pwsh
+      - run: ./scripts/recovery.ps1 -RestartCoordinator
+        shell: pwsh

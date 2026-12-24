@@ -2,9 +2,11 @@ package cluster
 
 import (
 	"context"
+	"crypto/subtle"
 	pb "github.com/TahaKlai/ClusterFlow/proto"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"log/slog"
 	"time"
@@ -52,6 +54,12 @@ func (s *Server) receive(w *node, e *pb.Event) {
 	}
 }
 func (s *Server) Join(stream grpc.BidiStreamingServer[pb.Event, pb.Task]) error {
+	if s.Token != "" {
+		keys := metadata.ValueFromIncomingContext(stream.Context(), "authorization")
+		if len(keys) != 1 || subtle.ConstantTimeCompare([]byte(keys[0]), []byte("Bearer "+s.Token)) != 1 {
+			return status.Error(codes.Unauthenticated, "invalid worker credentials")
+		}
+	}
 	events := make(chan *pb.Event)
 	go func() {
 		defer close(events)

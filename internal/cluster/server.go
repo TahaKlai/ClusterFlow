@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"os"
+	"strconv"
 	"sync"
 	"time"
 
@@ -71,9 +73,10 @@ type Part struct {
 	Started                bool
 }
 type Report struct {
-	Parts    []Part
-	Sum      uint64
-	Verified bool
+	Parts      []Part
+	Sum        uint64
+	Verified   bool
+	SumDecimal string
 }
 type Job struct {
 	Report
@@ -93,6 +96,9 @@ type Server struct {
 	jobs               []*Job
 	sequence, rejected uint64
 	save               func(*Job) error
+	recent             []Event
+	version            uint64
+	Token              string
 }
 
 func New(ctx context.Context, c Config) *Server {
@@ -116,6 +122,9 @@ func New(ctx context.Context, c Config) *Server {
 func (s *Server) Workers() []Worker {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.workers()
+}
+func (s *Server) workers() []Worker {
 	out := make([]Worker, 0, len(s.nodes))
 	for _, n := range s.nodes {
 		out = append(out, n.Worker)
@@ -214,10 +223,16 @@ func (s *Server) record(j *Job, p *Part, event string) {
 		r.Attempt = p.Attempt
 	}
 	j.History = append(j.History, r)
+	s.version++
+	s.recent = append(s.recent, Event{s.version, j.ID, r})
+	if len(s.recent) > 128 {
+		s.recent = s.recent[1:]
+	}
 	slog.Info(event, "job", j.ID, "task", r.Task, "worker", r.Worker, "attempt", r.Attempt)
 	if s.save != nil {
 		if err := s.save(j); err != nil {
-			panic(err)
+			slog.Error("durability failure; stopping coordinator", "error", err)
+			os.Exit(1)
 		}
 	}
 }
@@ -321,6 +336,7 @@ func (s *Server) tick(now time.Time) {
 			}
 		}
 	}
+	clear(s.jobs[len(keep):])
 	s.jobs = keep
 }
 func (s *Server) accept(w *node, r *pb.Result) bool {
@@ -343,6 +359,7 @@ func (s *Server) accept(w *node, r *pb.Result) bool {
 	p.State = Completed
 	p.Sum = r.Sum
 	j.Sum += r.Sum
+	j.SumDecimal = strconv.FormatUint(j.Sum, 10)
 	s.record(j, p, "accepted")
 	for _, other := range j.Parts {
 		if other.State != Completed {

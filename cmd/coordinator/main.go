@@ -13,11 +13,13 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"syscall"
 	"time"
 )
 
-func routes(s *cluster.Server) http.Handler {
+func routes(s *cluster.Server, db *cluster.Store, token string) http.Handler {
 	mux := http.NewServeMux()
+	live(mux, s, db, token)
 	mux.HandleFunc("GET /jobs", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write(s.Snapshot())
@@ -77,10 +79,19 @@ func routes(s *cluster.Server) http.Handler {
 		json.NewEncoder(w).Encode(report)
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Host != "127.0.0.1:50880" || r.Header.Get("Origin") != "" {
+		if r.Host != "127.0.0.1:50880" || (r.Header.Get("Origin") != "" && r.Header.Get("Origin") != "http://127.0.0.1:50880") {
 			http.Error(w, "local CLI only", 403)
 			return
 		}
+		if r.ContentLength != 0 || len(r.RequestURI) > 1024 {
+			http.Error(w, "request too large", 413)
+			return
+		}
+		if r.URL.Path != "/health" && r.URL.Path != "/ready" && r.URL.Path != "/events" && !equal(r.Header.Get("Authorization"), "Bearer "+token) {
+			http.Error(w, "unauthorized", 401)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
 		mux.ServeHTTP(w, r)
 	})
 }
@@ -92,17 +103,31 @@ func main() {
 	}
 }
 func run() error {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	l, err := net.Listen("tcp", "127.0.0.1:50551")
 	if err != nil {
 		return err
 	}
+	defer l.Close()
+	token, key := os.Getenv("CF_API_TOKEN"), os.Getenv("CF_WORKER_TOKEN")
+	if len(token) < 24 || len(key) < 24 || token == key {
+		return errors.New("set distinct CF_WORKER_TOKEN and CF_API_TOKEN of at least 24 characters")
+	}
+	db, err := cluster.Open(os.Getenv("CF_DB"))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
 	s := cluster.New(ctx, cluster.Environment())
+	s.Token = key
+	if err := s.Restore(db); err != nil {
+		return err
+	}
 	g := grpc.NewServer(grpc.MaxRecvMsgSize(1024))
 	pb.RegisterCoordinatorServer(g, s)
 	defer g.Stop()
-	api := &http.Server{Addr: "127.0.0.1:50880", Handler: routes(s), ReadTimeout: 3 * time.Second, WriteTimeout: 7 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 4096}
+	api := &http.Server{Addr: "127.0.0.1:50880", Handler: routes(s, db, token), ReadTimeout: 3 * time.Second, WriteTimeout: 7 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 4096}
 	errs := make(chan error, 2)
 	go func() { errs <- g.Serve(l) }()
 	go func() { errs <- api.ListenAndServe() }()
